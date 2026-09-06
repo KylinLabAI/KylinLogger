@@ -1,0 +1,134 @@
+# release.yml — OFFICIAL RELEASE ENV (Stage K) — KylinLogger SDK
+#
+# Trigger: v* tags ONLY (e.g. v0.1.0). test-* tags never land here (ci.yml).
+#
+# Distribution policy (KylinArtifacts — per project_form: sdk and the
+# recorded kylinlogger release contract):
+#   KylinLogger is NOT published to any language registry (npm/PyPI). The
+#   language packages go to KylinArtifacts, the Kylin-internal artifact store:
+#     product kylinlogger; npm tarball -> platform `any`; wheel -> platform
+#     `py3-none` (wheel filenames are kept canonical for pip).
+#   The SOURCE repo gets NO release — it holds source + docs + workflows only.
+#   There is no external <AppName>-SDK release repo and no Gitee binary
+#   mirror for this SDK (B.3b: no github-release/gitee-release channel), so
+#   the `mirror-gitee` job is OMITTED entirely.
+#
+# Local-script-first (Rule 0): every job calls the shared engine
+# `python3 tools/build.py <subcommand>` — no inline build logic.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ─── Guard: workflow_dispatch without a tag ───────────────────────────────
+  no-tag-info:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skipped — no tag selected
+        run: |
+          echo "::warning::Triggered without a tag (ref: ${{ github.ref_name }}) — build/publish skipped."
+          echo ""
+          echo "To cut a release:"
+          echo "  1. Bump version in BOTH adapters/ts/package.json AND adapters/python/pyproject.toml."
+          echo "  2. git tag -a v1.2.0 -m 'Release notes here'"
+          echo "  3. git push origin v1.2.0"
+
+  # ─── Version gate ─────────────────────────────────────────────────────────
+  verify-version:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag version must match adapter manifests
+        run: python3 tools/build.py check-version --tag "${{ github.ref_name }}"
+
+  # ─── Build the TS/Node package ────────────────────────────────────────────
+  build-ts:
+    name: Build TS package
+    if: github.ref_type == 'tag'
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: adapters/ts/package-lock.json
+      - name: Build TS package (release-shaped)
+        run: python3 tools/build.py package
+      - name: Debug list artifacts
+        run: ls -l dist/packages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-ts
+          path: dist/packages/kylinlogger-*.tgz
+          retention-days: 1
+          if-no-files-found: error
+
+  # ─── Build the Python package ─────────────────────────────────────────────
+  build-python:
+    name: Build Python package
+    if: github.ref_type == 'tag'
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build Python package (release-shaped)
+        run: python3 tools/build.py package
+      - name: Debug list artifacts
+        run: ls -l dist/packages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-python
+          path: |
+            dist/packages/kylinlogger-*.whl
+            dist/packages/kylinlogger-*.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # ─── Destination: KylinArtifacts (internal) ───────────────────────────────
+  # Both adapters build to the SAME dist/packages/ dir, so the package job
+  # runs once; build-ts/build-python upload distinct globs and the publish
+  # job merges them. Republishing a v* tag is idempotent (the publisher
+  # replaces the product+version+platform slot).
+  publish-kylinartifacts:
+    name: Publish to KylinArtifacts
+    if: github.ref_type == 'tag'
+    needs: [build-ts, build-python]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kylinlogger-*
+          merge-multiple: true
+          path: dist/packages/
+      - name: Debug list artifacts
+        run: ls -l dist/packages/
+      - name: Publish to KylinArtifacts (official channel)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"     # v0.1.0 -> 0.1.0 (publisher normalizes)
+          python3 tools/build.py publish \
+            --version "$VERSION" \
+            --notes "KylinLogger ${GITHUB_REF_NAME} (TS + Python adapters)"

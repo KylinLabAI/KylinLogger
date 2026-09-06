@@ -20,6 +20,9 @@ dist/build/
 dist/out/
 build/
 
+# local build script output (tools/build.py)
+/out/
+
 # Node.js / TypeScript
 node_modules/
 dist/

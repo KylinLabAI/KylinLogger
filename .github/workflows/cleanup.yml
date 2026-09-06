@@ -1,0 +1,105 @@
+# cleanup-template.yml — Auto Cleanup Artifacts, Caches & KylinArtifacts test artifacts
+#
+# Runs in the SOURCE repo (all CI/CD lives here by design):
+#   - artifacts/caches: GH_CI_CLEANUP_TOKEN (PAT, actions:write). Scheduled
+#     runs get a read-only GITHUB_TOKEN, so a PAT is required.
+#   - KylinArtifacts test artifacts: pruned from KylinLabAI/KylinArtifacts (the
+#     org's central internal artifacts repo), NOT the source repo — `ci.yml`
+#     publishes its `test-*` QA packages there, so pruning must target
+#     KylinArtifacts. Needs `GH_CI_PUBLIC_TOKEN` (repo scope on KylinArtifacts).
+
+name: Auto Cleanup Artifacts, Caches & KylinArtifacts Test Artifacts
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Delete old artifacts (older than 1 day)
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_CLEANUP_TOKEN }}
+        run: |
+          echo "Fetching all artifacts..."
+          artifacts=$(gh api --paginate repos/${{ github.repository }}/actions/artifacts --jq '.artifacts[] | select(.expired == true) | .id')
+          
+          if [ -z "$artifacts" ]; then
+            echo "No expired artifacts found."
+            exit 0
+          fi
+          
+          echo "Deleting expired artifacts:"
+          echo "$artifacts" | while read -r id; do
+            [ -z "$id" ] && continue
+            echo "Deleting artifact ID: $id"
+            gh api -X DELETE repos/${{ github.repository }}/actions/artifacts/$id
+          done
+          echo "Artifacts cleanup completed."
+
+      - name: Delete old caches (older than 1 day)
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_CLEANUP_TOKEN }}
+        run: |
+          echo "Fetching caches older than 1 day..."
+          ONE_DAY_AGO=$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%SZ')
+          echo "Threshold: $ONE_DAY_AGO"
+          
+          caches=$(gh api --paginate repos/${{ github.repository }}/actions/caches --jq '.actions_caches[] | select(.created_at < "'"$ONE_DAY_AGO"'") | .id')
+          
+          if [ -z "$caches" ]; then
+            echo "No old caches found."
+            exit 0
+          fi
+          
+          echo "Deleting old caches:"
+          echo "$caches" | while read -r id; do
+            [ -z "$id" ] && continue
+            echo "Deleting cache ID: $id"
+            gh api -X DELETE repos/${{ github.repository }}/actions/caches/$id
+          done
+          echo "Caches cleanup completed."
+
+  # ------------------------------------------------------------------
+  # Prune internal test artifacts on KylinArtifacts — keep only the NEWEST
+  # test build. Every test-* tag publishes a test package to KylinArtifacts
+  # (ci.yml); without pruning the central internal artifacts repo would fill
+  # with stale test entries. The newest is kept so QA can still pull it; all
+  # older test-* releases are deleted (official v* releases are untouched).
+  # ------------------------------------------------------------------
+  prune-internal-test-artifacts:
+    name: Prune old KylinArtifacts test artifacts (keep newest 1)
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+    steps:
+      - name: Delete all KylinArtifacts test releases except the newest
+        run: |
+          repo="KylinLabAI/KylinArtifacts"
+          echo "Fetching test-* releases for $repo (newest first)..."
+          # Select only test-* releases (ci.yml's QA channel); sort by
+          # created_at desc; skip the newest, delete the rest.
+          tags=$(gh api --paginate "repos/$repo/releases" \
+            --jq '[.[] | select(.tag_name | test("^test-"))] | sort_by(.created_at) | reverse | .[].tag_name')
+          if [ -z "$tags" ]; then
+            echo "No test releases to prune."
+            exit 0
+          fi
+          first=1
+          echo "$tags" | while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            if [ "$first" -eq 1 ]; then
+              echo "Keeping newest test release: $tag"
+              first=0
+              continue
+            fi
+            echo "Deleting old test release: $tag"
+            gh release delete "$tag" --repo "$repo" --yes \
+              || echo "  -> already gone, skipping"
+          done
+          echo "KylinArtifacts test-artifact prune completed."
