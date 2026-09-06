@@ -455,14 +455,15 @@ test('E2E-BST-2 [full] init with defaults only -> level=info, env-derived dest, 
 });
 
 test('E2E-BST-3 [full] one-way dependency: KylinLogger imports KylinMask; no reverse import', async () => {
-  const kmRoot = path.resolve(KYLINMASK, '..');
+  const kmRoot = KYLINMASK; // the SDK repo itself (not the workspace parent)
+  const skip = new Set(['target', 'node_modules', '.git']);
   const walk = (dir) =>
     fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
-      d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)],
+      d.isDirectory()
+        ? skip.has(d.name) ? [] : walk(path.join(dir, d.name))
+        : /\.(ts|py|js|mjs|json)$/.test(d.name) ? [path.join(dir, d.name)] : [],
     );
-  const kmFiles = fs.existsSync(kmRoot)
-    ? walk(kmRoot).filter((f) => /\.(ts|py|js|mjs|json)$/.test(f)).slice(0, 300)
-    : [];
+  const kmFiles = fs.existsSync(kmRoot) ? walk(kmRoot).slice(0, 300) : [];
   assert.ok(kmFiles.length > 0, 'KylinMask sources found');
   for (const f of kmFiles) {
     const text = fs.readFileSync(f, 'utf-8');
