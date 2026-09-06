@@ -1,0 +1,275 @@
+{
+  "version": 1,
+  "profile": "logger-v1",
+  "description": "KylinLogger canonical conformance fixtures — the executable contract (SC8). Consumed byte-identically by the TS runner (node:test) and the Python runner (pytest). Placeholder tokens are resolved by each runner: \"<TS>\" matches ISO-8601 UTC ms (regex), \"<DEVICE_ID>\" matches ^[0-9a-f]{16}$, \"<TRACE_ID>\" matches the trace_id bound at runtime. Golden masked outputs contain only '***' for deny-list values (logger-v1 key_denylist).",
+  "service": "conformance-svc",
+  "level_default": "info",
+  "env_gates": { "dev": "TRACE", "test": "DEBUG", "prod": "INFO" },
+  "redaction": {
+    "profile": "logger-v1",
+    "key_denylist": ["password", "token", "authorization", "secret", "cookie", "ssn", "id_card", "phone", "email", "api_key"],
+    "value_mask": "***",
+    "max_depth": 64
+  },
+  "rotation": { "size_bytes": 10485760, "daily": true, "keep": 20 },
+  "queue": { "capacity": 1024 },
+  "device_id_pattern": "^[0-9a-f]{16}$",
+  "timestamp_pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+  "envelope_fields": ["timestamp", "level", "service", "trace_id", "span_id", "device_id", "logger", "message", "fields"],
+  "envelope_levels": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"],
+  "cases": {
+    "envelope": [
+      {
+        "id": "E2E-ENV-1",
+        "severity": "core",
+        "level": "info",
+        "component": "app",
+        "message": "user updated",
+        "fields": {},
+        "expected": {
+          "timestamp": "<TS>",
+          "level": "INFO",
+          "service": "conformance-svc",
+          "trace_id": null,
+          "span_id": null,
+          "device_id": "<DEVICE_ID>",
+          "logger": "app",
+          "message": "user updated",
+          "fields": {}
+        }
+      },
+      {
+        "id": "E2E-ENV-2",
+        "severity": "full",
+        "level": "warn",
+        "component": "svc",
+        "message": "slow response",
+        "fields": { "latency_ms": 1200, "nested": { "region": "cn-east", "attempts": 3 } },
+        "expected": {
+          "timestamp": "<TS>",
+          "level": "WARN",
+          "service": "conformance-svc",
+          "trace_id": null,
+          "span_id": null,
+          "device_id": "<DEVICE_ID>",
+          "logger": "svc",
+          "message": "slow response",
+          "fields": { "latency_ms": 1200, "nested": { "region": "cn-east", "attempts": 3 } }
+        }
+      }
+    ],
+    "level-gate": [
+      {
+        "id": "E2E-LVL-1",
+        "severity": "core",
+        "env": { "KYLIN_LOG_LEVEL": "info" },
+        "calls": [
+          { "level": "debug", "component": "app", "message": "debug line", "emitted": false },
+          { "level": "info", "component": "app", "message": "info line", "emitted": true },
+          { "level": "warn", "component": "app", "message": "warn line", "emitted": true }
+        ]
+      },
+      {
+        "id": "E2E-LVL-2",
+        "severity": "full",
+        "env": { "KYLIN_LOG_LEVEL": "warn" },
+        "set_level": "debug",
+        "calls": [
+          { "level": "debug", "component": "app", "message": "now emitted", "emitted": true },
+          { "level": "trace", "component": "app", "message": "still dropped", "emitted": false }
+        ]
+      },
+      {
+        "id": "E2E-LVL-3",
+        "severity": "full",
+        "unknown_level": "verbose",
+        "expect_maps_to": "DEBUG"
+      }
+    ],
+    "trace-context": [
+      {
+        "id": "E2E-TRC-1",
+        "severity": "core",
+        "trace_id": "<TRACE_ID>",
+        "span_id": null,
+        "outside_span_id": null,
+        "expected_inside": { "trace_id": "<TRACE_ID>", "span_id": null },
+        "expected_outside": { "trace_id": null, "span_id": null }
+      },
+      {
+        "id": "E2E-TRC-3",
+        "severity": "full",
+        "parent_trace_id": "<TRACE_ID>",
+        "child_span_id": "bbbbbbbbbbbbbbbb",
+        "expected_nested": { "trace_id": "<TRACE_ID>", "span_id": "bbbbbbbbbbbbbbbb" }
+      }
+    ],
+    "device-id": [
+      {
+        "id": "E2E-DEV-1",
+        "severity": "core",
+        "pattern": "^[0-9a-f]{16}$",
+        "stable_across_processes": true
+      },
+      {
+        "id": "E2E-DEV-2",
+        "severity": "full",
+        "raw_source": "hostname-placeholder",
+        "assert": "raw stable id never appears in any emitted line"
+      }
+    ],
+    "redaction": [
+      {
+        "id": "E2E-RED-1",
+        "severity": "core",
+        "level": "info",
+        "component": "app",
+        "message": "login failed",
+        "fields": {
+          "password": "hunter2",
+          "token": "ghp_abc123def456",
+          "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.raw.sig",
+          "secret": "s3cr3t-value",
+          "cookie": "session=abc123; theme=dark",
+          "id_card": "11010519900307123X",
+          "phone": "13812345678",
+          "email": "alice@example.com",
+          "api_key": "sk-live-9f8e7d6c",
+          "user": { "name": "alice", "token": "nested-token-xyz", "meta": { "api_key": "nested-key-123" } },
+          "ok": 42
+        },
+        "expected": {
+          "timestamp": "<TS>",
+          "level": "INFO",
+          "service": "conformance-svc",
+          "trace_id": null,
+          "span_id": null,
+          "device_id": "<DEVICE_ID>",
+          "logger": "app",
+          "message": "login failed",
+          "fields": {
+            "api_key": "***",
+            "authorization": "***",
+            "cookie": "***",
+            "email": "***",
+            "id_card": "***",
+            "ok": 42,
+            "password": "***",
+            "phone": "***",
+            "secret": "***",
+            "token": "***",
+            "user": { "meta": { "api_key": "***" }, "name": "alice", "token": "***" }
+          }
+        },
+        "forbidden_raw_values": [
+          "hunter2", "ghp_abc123def456", "s3cr3t-value", "session=abc123",
+          "11010519900307123X", "13812345678", "alice@example.com",
+          "sk-live-9f8e7d6c", "nested-token-xyz", "nested-key-123",
+          "eyJhbGciOiJIUzI1NiJ9"
+        ]
+      },
+      {
+        "id": "E2E-RED-2",
+        "severity": "core",
+        "level": "error",
+        "component": "gateway",
+        "message": "auth rejected",
+        "fields": { "token": "tok_12345", "request": { "authorization": "Basic dXNlcjpwYXNz" } },
+        "forbidden_raw_values": ["tok_12345", "Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"],
+        "assert": "no diagnostic line contains a deny-list value; no redaction re-entry loop"
+      },
+      {
+        "id": "E2E-RED-3",
+        "severity": "full",
+        "level": "info",
+        "component": "app",
+        "message": "masking engine unavailable",
+        "fields": { "token": "raw-secret-xyz" },
+        "env": { "KYLINMASK_DIR": "" },
+        "assert": "record written as '***' or dropped; never raw (fail-closed)"
+      }
+    ],
+    "async-queue": [
+      {
+        "id": "E2E-QUE-1",
+        "severity": "core",
+        "capacity": 4,
+        "burst": 100,
+        "assert": "app never blocks; overflow_count > 0; oldest entries dropped"
+      },
+      {
+        "id": "E2E-QUE-2",
+        "severity": "full",
+        "burst": 25,
+        "assert": "flush() drains remaining records; all drained lines reach the destination"
+      }
+    ],
+    "destinations-rotation": [
+      {
+        "id": "E2E-ROT-1",
+        "severity": "core",
+        "dest": "file",
+        "file_pattern": "^<service>-\\d{4}-\\d{2}-\\d{2}\\.log(\\.\\d+)?$",
+        "keep": 20,
+        "size_bytes": 10485760,
+        "assert": "lines land in rotating files <service>-YYYY-MM-DD.log[.N]; daily rotation; keep <= 20"
+      },
+      {
+        "id": "E2E-ROT-2",
+        "severity": "full",
+        "env": { "KYLIN_LOG_DIR": "<RUN_DIR>/custom-logs" },
+        "assert": "KYLIN_LOG_DIR override honored; no hardcoded literal path"
+      }
+    ],
+    "destinations-container": [
+      {
+        "id": "E2E-CTN-1",
+        "severity": "core",
+        "env": { "KYLIN_CONTAINER": "1" },
+        "dest": "file",
+        "assert": "stdout/JSON only; no file created in the container fs"
+      },
+      {
+        "id": "E2E-CTN-2",
+        "severity": "full",
+        "env": { "KYLIN_CONTAINER": "1", "KYLIN_LOG_DEST": "file" },
+        "assert": "file dest requested in fs-less container -> automatic console fallback; no lost records"
+      }
+    ],
+    "test-mode": [
+      {
+        "id": "E2E-TST-1",
+        "severity": "core",
+        "env": { "KYLIN_TEST_MODE": "1" },
+        "dest": "file",
+        "assert": "all file sinks redirect to {system-user-temp}/kylinlogger/<run-id>/; real log dirs untouched"
+      },
+      {
+        "id": "E2E-TST-2",
+        "severity": "full",
+        "env": { "KYLIN_TEST_MODE": "1" },
+        "fields": { "token": "test-secret-1", "phone": "13800000000" },
+        "assert": "deterministic run paths; re-run clean; PII still fully masked in test-mode"
+      }
+    ],
+    "adapter-bootstrap": [
+      {
+        "id": "E2E-BST-1",
+        "severity": "core",
+        "native_api": "logger.info('app', 'message'); logger.error('app', 'boom', {code: 500})",
+        "assert": "existing app log statements keep working after only a bootstrap change; output follows the envelope"
+      },
+      {
+        "id": "E2E-BST-2",
+        "severity": "full",
+        "env": {},
+        "assert": "init with defaults only: level=info, destination env-derived, works out of the box"
+      },
+      {
+        "id": "E2E-BST-3",
+        "severity": "full",
+        "assert": "one-way dependency: KylinLogger imports KylinMask; no reverse import"
+      }
+    ]
+  }
+}
