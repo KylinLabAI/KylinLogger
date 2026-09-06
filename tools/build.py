@@ -241,7 +241,9 @@ def cmd_package(args) -> None:
 
     print("==> Python adapter: python -m build -> dist/packages/*.whl + *.tar.gz")
     _python_build_module()
-    run([py(), "-m", "build", "--outdir", str(out.relative_to(REPO_ROOT / PY_ADAPTER))],
+    # --outdir accepts an absolute path; do NOT make it relative to the adapter
+    # dir (dist/packages lives at the repo root, not under adapters/python).
+    run([py(), "-m", "build", "--outdir", str(out)],
         cwd=REPO_ROOT / PY_ADAPTER)
 
     files = sorted(p for p in out.glob("kylinlogger-*") if p.is_file())
@@ -272,7 +274,11 @@ import { init } from 'kylinlogger';
 
 const dir = mkdtempSync(join(tmpdir(), 'kylinlogger-e2e-'));
 const secret = 's3cret-raw-value-xyz';
-const logger = init({ service: 'e2e-smoke', dest: 'file', logDir: dir, testMode: true });
+// NOTE: no testMode here — the smoke uses its own mkdtemp dir, and the
+// adapter's testMode redirect would send file sinks to the run-scoped
+// temp dir instead of `dir` (destinations.ts: test-mode redirect wins
+// over any explicit logDir), breaking this check.
+const logger = init({ service: 'e2e-smoke', dest: 'file', logDir: dir });
 logger.info('comp', 'user login', { password: secret, user: 'alice' });
 await logger.flush();
 const files = readdirSync(dir).filter((f) => /\.log(\.\d+)?$/.test(f));
@@ -294,7 +300,11 @@ from kylinlogger import init
 
 secret = "s3cret-raw-value-xyz"
 root = Path(tempfile.mkdtemp(prefix="kylinlogger-e2e-"))
-logger = init(service="e2e-smoke", dest="file", log_dir=str(root), test_mode=True)
+# NOTE: no test_mode here — the smoke uses its own mkdtemp dir, and the
+# adapter's test_mode redirect would send file sinks to the run-scoped
+# temp dir instead of `root` (_destinations.py: test-mode redirect wins
+# over any explicit log_dir), breaking this check.
+logger = init(service="e2e-smoke", dest="file", log_dir=str(root))
 logger.info("comp", "user login", {"password": secret, "user": "alice"})
 logger.flush()
 lines = []
