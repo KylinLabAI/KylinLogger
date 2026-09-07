@@ -71,15 +71,25 @@ class Destinations {
       if (d == 'file') {
         _writeFile(line);
       } else {
-        // console / oslog / logcat echo — stdout/JSON (ACR-6/7)
-        stdout.writeln(line);
+        // console / oslog / logcat echo — stdout/JSON (ACR-6/7).
+        // Fail-closed: a broken stdout must never crash the drain worker,
+        // so the record is dropped (never raw, never a crash).
+        try {
+          stdout.writeln(line);
+        } catch (_) {
+          // drop on failure — same policy as the file branch
+        }
       }
     }
   }
 
   void _writeFile(String line) {
     if (_fileFallback) {
-      stdout.writeln(line); // ACR-7 fallback; never silently lost
+      try {
+        stdout.writeln(line); // ACR-7 fallback; never silently lost
+      } catch (_) {
+        // drop on failure — fail-closed
+      }
       return;
     }
     try {
