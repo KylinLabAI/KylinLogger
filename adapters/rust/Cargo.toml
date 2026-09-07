@@ -1,0 +1,24 @@
+[package]
+name = "kylinlogger"
+version = "0.1.0"
+edition = "2021"
+description = "KylinLogger — brand-agnostic logging SDK (Rust adapter). Wraps a bounded async queue, assembles the 9-field JSON envelope, delegates sink redaction to KylinMask logger-v1 (fail-closed), and routes to rotating file / console destinations."
+license = "Apache-2.0"
+repository = "https://gitee.com/KylinLab/KylinLogger"
+keywords = ["logging", "trace", "redaction", "kylin"]
+categories = ["development-tools::debugging"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+# One-way dependency (KylinLogger -> KylinMask): the sink delegates structured
+# masking to the KylinMask core crate. The path assumes the canonical sibling
+# checkout layout (`Workspace/KylinMask/KylinMask` next to `Workspace/KylinLogger/KylinLogger`),
+# matching how CI provisions the SDK. For a standalone checkout, point this at
+# a local KylinMask clone (e.g. `git = "https://gitee.com/KylinLab/KylinMask.git", tag = "v1.2.0"`).
+[dependencies.kylinmask]
+path = "../../../../KylinMask/KylinMask/core"
+
+[dev-dependencies]
