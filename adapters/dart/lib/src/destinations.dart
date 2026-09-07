@@ -101,7 +101,13 @@ class Destinations {
       _rotateIfNeeded(filePath, base);
     } catch (_) {
       _fileFallback = true;
-      stdout.writeln(line); // dest unavailable -> console fallback (ACR-7)
+      // dest unavailable -> console fallback (ACR-7). Also guarded: a broken
+      // stdout while falling back must still drop (fail-closed), never crash.
+      try {
+        stdout.writeln(line);
+      } catch (_) {
+        // drop on failure — fail-closed
+      }
     }
   }
 
