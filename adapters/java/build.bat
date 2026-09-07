@@ -1,5 +1,5 @@
 @echo off
-rem KylinLogger Java adapter — plain JDK 21 build (no Maven, no Gradle, no deps).
+rem KylinLogger Java adapter - plain JDK 21 build (no Maven, no Gradle, no deps).
 setlocal
 cd /d "%~dp0"
 if not exist out mkdir out
