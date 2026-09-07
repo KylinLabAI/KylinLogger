@@ -19,10 +19,14 @@
 
 name: Release
 
+# NOTE: GitHub forbids combining `tags` and `tags-ignore` for the same event,
+# so pre-release exclusion is expressed as a negative pattern (`!`) inside a
+# single `tags` filter. Negative patterns take precedence over positive ones.
 on:
   push:
-    tags: ['v*']
-    tags-ignore: ['*-rc*']
+    tags:
+      - 'v*'
+      - '!v*-rc*'
   workflow_dispatch:
 
 permissions:
