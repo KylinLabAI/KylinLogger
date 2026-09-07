@@ -1,6 +1,7 @@
 # release.yml — OFFICIAL RELEASE ENV (Stage K) — KylinLogger SDK
 #
-# Trigger: v* tags ONLY (e.g. v0.1.0). test-* tags never land here (ci.yml).
+# Trigger: v* tags ONLY, excluding pre-releases (e.g. v0.1.0). Pre-release
+# tags vX.Y.Z-rcN NEVER land here — they run ci.yml as internal test builds.
 #
 # Distribution policy (KylinArtifacts — per project_form: sdk and the
 # recorded kylinlogger release contract):
@@ -21,6 +22,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+    tags-ignore: ['*-rc*']
   workflow_dispatch:
 
 permissions:

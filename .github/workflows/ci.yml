@@ -1,9 +1,9 @@
 # ci.yml — INTERNAL TEST ENV (Stage J, J-0) — KylinLogger SDK
 #
 # Tag separation (critical — per app-ci-workflow-creator skill):
-#   - test-* tags  -> quality gate + build test packages -> KylinArtifacts
-#                     (internal QA channel, THIS file)
-#   - v*    tags   -> official release via release.yml (Stage K) — NEVER here
+#   - vX.Y.Z-rcN tags (pre-release) -> quality gate + build test packages ->
+#                     KylinArtifacts (internal QA channel, THIS file)
+#   - v* tags (no -rc) -> official release via release.yml (Stage K) — NEVER here
 #
 # KylinLogger is an SDK (project_form: sdk) shipping TWO language packages:
 #   TS/Node adapter  (adapters/ts)     -> kylinlogger-<ver>.tgz
@@ -22,7 +22,7 @@ name: CI — Internal Test Environment
 
 on:
   push:
-    tags: ['test-*']
+    tags: ['v*-rc*']
   workflow_dispatch:
 
 permissions:
@@ -34,11 +34,11 @@ concurrency:
 
 jobs:
   # ------------------------------------------------------------------
-  # Version gate — the test tag (after stripping test-/v) must match both
-  # adapter manifests (package.json + pyproject.toml).
+  # Version gate — the pre-release tag (after stripping v and the -rcN
+  # suffix) must match both adapter manifests (package.json + pyproject.toml).
   # ------------------------------------------------------------------
   verify-version:
-    if: startsWith(github.ref, 'refs/tags/test-')
+    if: contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
     name: Lint (tsc --noEmit + compileall)
     needs: verify-version
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/test-')
+    if: contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,7 +72,7 @@ jobs:
     name: Tests (${{ matrix.os }})
     needs: lint
     runs-on: ${{ matrix.os }}
-    if: startsWith(github.ref, 'refs/tags/test-')
+    if: contains(github.ref_name, '-rc')
     strategy:
       fail-fast: false
       matrix:
@@ -108,7 +108,7 @@ jobs:
     name: Build test packages
     needs: verify-version
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/test-')
+    if: contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -136,7 +136,7 @@ jobs:
     name: E2E core (installed packages)
     needs: build-test-package
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/test-')
+    if: contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -173,7 +173,7 @@ jobs:
     name: Publish internal test packages (KylinArtifacts)
     needs: build-test-package
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/test-')
+    if: contains(github.ref_name, '-rc')
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
@@ -191,8 +191,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${{ github.ref_name }}"        # test-v0.1.0-rc1 — the full test tag
-          VER="${VERSION#test-}"                  # v0.1.0-rc1 (for the notes text)
+          VERSION="${GITHUB_REF_NAME#v}"        # v0.1.0-rc1 -> 0.1.0-rc1 (KylinArtifacts keeps the -rcN build suffix)
           python3 tools/build.py publish \
             --version "$VERSION" \
-            --notes "KylinLogger ${VER#v} internal test build"
+            --notes "KylinLogger ${GITHUB_REF_NAME} internal test build"

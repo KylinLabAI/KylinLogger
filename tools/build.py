@@ -136,12 +136,14 @@ def resolve_version_from_manifests() -> str:
 def cmd_check_version(args) -> None:
     tag = (args.tag or "").strip()
     if not tag:
-        sys.exit("error: check-version requires --tag (e.g. v0.1.0 or test-v0.1.0-rc1)")
+        sys.exit("error: check-version requires --tag (e.g. v0.1.0 or v0.1.0-rc1)")
     tag_ver = tag
-    if tag_ver.startswith("test-"):
-        tag_ver = tag_ver[len("test-"):]
     if tag_ver.startswith("v"):
         tag_ver = tag_ver[1:]
+    # Pre-release tags (v0.1.0-rc1) gate against the BASE version in the
+    # manifests — the -rcN suffix is a tag-level marker only (ci.yml triggers
+    # on v*-rc*, release.yml on v* with tags-ignore *-rc*).
+    tag_ver = re.split(r"[-+]", tag_ver, maxsplit=1)[0]
     manifest_ver = resolve_version_from_manifests()
     print(f"==> tag:            {tag}")
     print(f"==> package.json:   {manifest_ver}")

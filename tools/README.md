@@ -48,7 +48,7 @@ python tools/build.py --list
 
 # Version gate — the tag must match both adapter manifests
 python tools/build.py check-version --tag v0.1.0
-python tools/build.py check-version --tag test-v0.1.0-rc1
+python tools/build.py check-version --tag v0.1.0-rc1
 
 # Static checks (TS: tsc --noEmit; Python: compileall)
 python tools/build.py lint
