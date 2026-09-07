@@ -3,10 +3,11 @@
 # Runs in the SOURCE repo (all CI/CD lives here by design):
 #   - artifacts/caches: GH_CI_CLEANUP_TOKEN (PAT, actions:write). Scheduled
 #     runs get a read-only GITHUB_TOKEN, so a PAT is required.
-#   - KylinArtifacts test artifacts: pruned from KylinLabAI/KylinArtifacts (the
-#     org's central internal artifacts repo), NOT the source repo — `ci.yml`
-#     publishes its `test-*` QA packages there, so pruning must target
-#     KylinArtifacts. Needs `GH_CI_PUBLIC_TOKEN` (repo scope on KylinArtifacts).
+#   - KylinArtifacts pre-release artifacts: pruned from KylinLabAI/KylinArtifacts
+#     (the org's central internal artifacts repo), NOT the source repo — `ci.yml`
+#     publishes its `vX.Y.Z-rcN` QA packages there (non-official channel), so
+#     pruning must target KylinArtifacts. Needs `GH_CI_PUBLIC_TOKEN` (repo scope
+#     on KylinArtifacts) + `GITEE_RELEASE_TOKEN` (writable Gitee index).
 
 name: Auto Cleanup Artifacts, Caches & KylinArtifacts Test Artifacts
 
@@ -66,40 +67,41 @@ jobs:
           echo "Caches cleanup completed."
 
   # ------------------------------------------------------------------
-  # Prune internal test artifacts on KylinArtifacts — keep only the NEWEST
-  # test build. Every test-* tag publishes a test package to KylinArtifacts
-  # (ci.yml); without pruning the central internal artifacts repo would fill
-  # with stale test entries. The newest is kept so QA can still pull it; all
-  # older test-* releases are deleted (official v* releases are untouched).
+  # Prune internal pre-release artifacts on KylinArtifacts — keep only the
+  # NEWEST pre-release builds. Every vX.Y.Z-rcN tag publishes pre-release
+  # packages to KylinArtifacts (ci.yml); without pruning the central internal
+  # artifacts repo would fill with stale entries. The newest are kept so QA
+  # can still pull them; all older non-official (-rcN) releases are deleted
+  # (official v* releases are never touched).
+  #
+  # Delegated to the KylinArtifacts tooling contract (clean.py --prune-daily:
+  # keep newest 2 non-official versions per product, prune the rest, and keep
+  # manifest.json + checksums.txt in sync — a raw `gh release delete` would
+  # leave the index stale). Scoped to product kylinlogger so this job never
+  # prunes another product's builds.
   # ------------------------------------------------------------------
   prune-internal-test-artifacts:
-    name: Prune old KylinArtifacts test artifacts (keep newest 1)
+    name: Prune old KylinArtifacts pre-release artifacts (keep newest 2)
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
-      - name: Delete all KylinArtifacts test releases except the newest
+      - name: Provision KylinArtifacts tooling
         run: |
-          repo="KylinLabAI/KylinArtifacts"
-          echo "Fetching test-* releases for $repo (newest first)..."
-          # Select only test-* releases (ci.yml's QA channel); sort by
-          # created_at desc; skip the newest, delete the rest.
-          tags=$(gh api --paginate "repos/$repo/releases" \
-            --jq '[.[] | select(.tag_name | test("^test-"))] | sort_by(.created_at) | reverse | .[].tag_name')
-          if [ -z "$tags" ]; then
-            echo "No test releases to prune."
-            exit 0
-          fi
-          first=1
-          echo "$tags" | while IFS= read -r tag; do
-            [ -z "$tag" ] && continue
-            if [ "$first" -eq 1 ]; then
-              echo "Keeping newest test release: $tag"
-              first=0
-              continue
-            fi
-            echo "Deleting old test release: $tag"
-            gh release delete "$tag" --repo "$repo" --yes \
-              || echo "  -> already gone, skipping"
-          done
-          echo "KylinArtifacts test-artifact prune completed."
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
+          git clone --depth 1 --branch "$REF" \
+            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+      - name: Prune KylinLogger pre-release builds (KylinArtifacts contract)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/kylinartifacts/scripts/clean.py" \
+            --product kylinlogger \
+            --prune-daily \
+            --yes \
+            --manifest-repo "https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
+          echo "KylinArtifacts pre-release prune completed."

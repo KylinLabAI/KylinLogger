@@ -142,7 +142,7 @@ def cmd_check_version(args) -> None:
         tag_ver = tag_ver[1:]
     # Pre-release tags (v0.1.0-rc1) gate against the BASE version in the
     # manifests — the -rcN suffix is a tag-level marker only (ci.yml triggers
-    # on v*-rc*, release.yml on v* with tags-ignore *-rc*).
+    # on v*-rc*, release.yml on v* excluding !v*-rc*).
     tag_ver = re.split(r"[-+]", tag_ver, maxsplit=1)[0]
     manifest_ver = resolve_version_from_manifests()
     print(f"==> tag:            {tag}")
@@ -425,18 +425,26 @@ def cmd_publish(args) -> None:
     env = os.environ.copy()
     env.setdefault("GITHUB_TOKEN", gh_token or "")
 
+    # Pre-release versions (-rcN, e.g. 0.1.0-rc1) are internal QA builds: the
+    # KylinArtifacts publisher hard-fails any -rc version unless it is flagged
+    # `--release-type non-official` (prerelease + pruned separately from the
+    # official channel). Official versions keep the publisher default.
+    release_type = "non-official" if re.search(r"-rc\d+$", version) else "official"
     for f, platform in files.items():
-        print(f"==> publish {Path(f).name} -> KylinArtifacts (product {APP_NAME}, platform {platform})")
-        run([py(), str(kyart), "publish",
-             "--kylinartifacts-dir", str(tooling),
-             "--product", APP_NAME,
-             "--version", version,
-             "--platform", platform,
-             "--file", f,
-             "--manifest-repo", manifest_repo,
-             "--notes", args.notes or f"{APP_NAME_TITLE} {version} for {platform}"],
-            env=env)
-    print(f"==> publish complete: {APP_NAME_TITLE} {version}")
+        print(f"==> publish {Path(f).name} -> KylinArtifacts "
+              f"(product {APP_NAME}, platform {platform}, release-type {release_type})")
+        cmd = [py(), str(kyart), "publish",
+               "--kylinartifacts-dir", str(tooling),
+               "--product", APP_NAME,
+               "--version", version,
+               "--platform", platform,
+               "--file", f,
+               "--manifest-repo", manifest_repo,
+               "--notes", args.notes or f"{APP_NAME_TITLE} {version} for {platform}"]
+        if release_type == "non-official":
+            cmd += ["--release-type", "non-official"]
+        run(cmd, env=env)
+    print(f"==> publish complete: {APP_NAME_TITLE} {version} ({release_type})")
 
 
 # =====================================================================
@@ -451,7 +459,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd")
 
     c = sub.add_parser("check-version", help="version gate: tag must match both adapter manifests")
-    c.add_argument("--tag", required=True, help="release/test tag, e.g. v0.1.0 or test-v0.1.0-rc1")
+    c.add_argument("--tag", required=True, help="release/pre-release tag, e.g. v0.1.0 or v0.1.0-rc1")
     c.set_defaults(fn=cmd_check_version)
 
     c = sub.add_parser("lint", help="static checks (tsc --noEmit + compileall)")
