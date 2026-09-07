@@ -1,0 +1,19 @@
+name: kylinlogger
+description: >-
+  KylinLogger — brand-agnostic logging SDK (Dart adapter). Wraps a bounded
+  async queue, assembles the 9-field JSON envelope, delegates sink redaction
+  to KylinMask logger-v1 (fail-closed), and routes to rotating file / console
+  destinations.
+version: 0.1.0
+repository: https://gitee.com/KylinLab/KylinLogger
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  crypto: ^3.0.0
+  # One-way dependency (KylinLogger -> KylinMask): the redaction-sink delegates
+  # structured masking to the KylinMask Dart wrapper. The path assumes the
+  # canonical sibling checkout layout (Workspace/KylinMask/KylinMask next to
+  # Workspace/KylinLogger/KylinLogger), matching how CI provisions the SDK.
+  kylinmask:
+    path: ../../../../KylinMask/KylinMask/wrappers/dart
