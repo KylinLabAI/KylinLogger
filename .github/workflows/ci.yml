@@ -107,7 +107,9 @@ jobs:
         # build.py's `test` orchestrates every adapters/<lang> conformance
         # runner under test/runners/<lang>; suites whose toolchain is absent
         # on a given OS are SKIPPED with a warning (never a hard fail).
-        run: python3 tools/build.py test
+        # `--require` promotes ts+python from "skip silently" to "must run":
+        # without it a missing toolchain would let the gate pass untested.
+        run: python3 tools/build.py test --require ts,python
 
   # ------------------------------------------------------------------
   # Test packages — build the release-shaped packages (same commands as

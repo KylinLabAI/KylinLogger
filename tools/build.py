@@ -76,7 +76,10 @@ RUNNERS = [
 ]
 
 # KylinMask dependency (one-way: KylinLogger -> KylinMask).
-DEFAULT_KYLINMASK_DIR = r"C:\Users\kylin\dev\Workspace\KylinMask\KylinMask"
+# Resolved at runtime by kylinmask_dir(). NEVER hardcode an absolute path here:
+# this constant used to hold a Windows C:\... default baked in by the generator
+# template, which silently disabled every conformance suite on macOS/Linux — the
+# quality gate then passed without actually testing anything.
 KM_NATIVE_REL = Path("target/release")
 
 SCRIPT_DIR = Path(__file__).resolve().parent   # <repo>/tools
@@ -86,7 +89,13 @@ REPO_ROOT = SCRIPT_DIR.parent                  # <repo>
 # =====================================================================
 # Small helpers
 # =====================================================================
+_RUN_CALLS = 0
+
+
 def run(cmd, cwd=REPO_ROOT, env=None, check=True, shell=False):
+    """Run a subprocess; counts calls so `test` can tell executed suites from skipped ones."""
+    global _RUN_CALLS
+    _RUN_CALLS += 1
     print("    " + " ".join(str(c) for c in cmd))
     return subprocess.run(
         [str(c) for c in cmd], cwd=str(cwd), env=env, check=check, shell=shell,
@@ -111,8 +120,27 @@ def node() -> str:
     return exe
 
 
+def _discover_kylinmask() -> str:
+    """Locate a KylinMask checkout in a sibling directory of this repo.
+
+    Layouts handled: <ws>/KylinMask  and  <ws>/KylinMask/KylinMask (the
+    repo-inside-folder convention used across this workspace).
+    """
+    for parent in list(REPO_ROOT.parents)[:3]:      # <ws>/<repo> -> <ws> -> ~/dev
+        for cand in (parent / "KylinMask", parent / "KylinMask" / "KylinMask"):
+            if (cand / "wrappers" / "js-lite" / "lib" / "engine.js").is_file() \
+                    or (cand / "Cargo.toml").is_file():
+                return str(cand)
+    return ""
+
+
 def kylinmask_dir() -> str:
-    return os.environ.get("KYLINMASK_DIR") or DEFAULT_KYLINMASK_DIR
+    """KylinMask checkout: KYLINMASK_DIR wins, else sibling discovery, else ''.
+
+    An empty result is NOT an error — every dependent suite then skips with a
+    loud warning. CI always provisions KylinMask, so this only affects local runs.
+    """
+    return os.environ.get("KYLINMASK_DIR") or _discover_kylinmask()
 
 
 def km_js_lite_engine(kdir: str) -> Path:
@@ -227,8 +255,13 @@ def _native_suite_ready(kdir: str, lang: str) -> bool:
 def _run_ts(kdir: str, env) -> None:
     if not _ts_suite_ready(kdir):
         return
-    print("==> TS adapter: install deps + unit & conformance (node --test)")
+    print("==> TS adapter: install deps + compile + unit & conformance (node --test)")
     run([npm(), "ci"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
+    # The suites import the built package (adapters/ts/dist/index.js). `npm ci`
+    # alone leaves dist/ absent, so every case would fail with
+    # ERR_MODULE_NOT_FOUND — compile first.
+    run([npm(), "exec", "--", "tsc", "-p", "tsconfig.json"],
+        cwd=REPO_ROOT / TS_ADAPTER, env=env)
     run([npm(), "test"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
 
 
@@ -352,10 +385,20 @@ def cmd_test(args) -> None:
     env = os.environ.copy()
     env.setdefault("KYLINMASK_DIR", kdir)
 
-    _run_ts(kdir, env)
-    _run_python(kdir, env)
-    for lang in ("rust", "go", "jslite", "dart", "swift", "cpp", "java", "kotlin"):
+    langs = ("ts", "python", "rust", "go", "jslite", "dart", "swift", "cpp",
+             "java", "kotlin")
+    executed = set()
+    for lang in langs:
+        before = _RUN_CALLS            # a suite that skips issues no subprocess
         globals()[f"_run_{lang}"](kdir, env)
+        if _RUN_CALLS > before:
+            executed.add(lang)
+
+    required = [s.strip() for s in (args.require or "").split(",") if s.strip()]
+    missing = [lang for lang in required if lang not in executed]
+    if missing:
+        sys.exit("error: required conformance suite(s) did not run: "
+                 f"{', '.join(missing)} (toolchain or KylinMask unavailable)")
 
 
 # =====================================================================
@@ -606,6 +649,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(fn=cmd_lint)
 
     c = sub.add_parser("test", help="unit + conformance on the host (needs KylinMask)")
+    c.add_argument("--require", default="",
+                   help="comma-separated languages that MUST execute; exit 1 if any is skipped")
     c.set_defaults(fn=cmd_test)
 
     c = sub.add_parser("package", help="build TS + Python packages into dist/packages/")
