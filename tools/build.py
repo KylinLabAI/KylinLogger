@@ -59,6 +59,22 @@ TS_TESTS = "test/runners/ts/*.test.mjs"
 PY_TESTS = "test/runners/python"
 FIXTURES = Path("test/fixtures/conformance.json")
 
+# All per-language conformance runners now living under test/runners/.
+# The TS + Python suites kept their existing invocation; every other
+# language is a standalone runner (rust/go/dart/jslite/swift/cpp/java/kotlin).
+RUNNERS = [
+    ("ts",     "adapters/ts",        "test/runners/ts"),
+    ("python", "adapters/python",    "test/runners/python"),
+    ("rust",   "adapters/rust",      "test/runners/rust"),
+    ("go",     "adapters/go",        "test/runners/go"),
+    ("jslite", "adapters/jslite",    "test/runners/jslite"),
+    ("dart",   "adapters/dart",      "test/runners/dart"),
+    ("swift",  "adapters/swift",     "test/runners/swift"),
+    ("cpp",    "adapters/cpp",       "test/runners/cpp"),
+    ("java",   "adapters/java",      "test/runners/java"),
+    ("kotlin", "adapters/kotlin",    "test/runners/kotlin"),
+]
+
 # KylinMask dependency (one-way: KylinLogger -> KylinMask).
 DEFAULT_KYLINMASK_DIR = r"C:\Users\kylin\dev\Workspace\KylinMask\KylinMask"
 KM_NATIVE_REL = Path("target/release")
@@ -196,26 +212,150 @@ def _py_suite_ready(kdir: str) -> bool:
     return True
 
 
+def _native_suite_ready(kdir: str, lang: str) -> bool:
+    """Shared guard for runners that load the KylinMask native lib."""
+    if not Path(kdir).is_dir():
+        print(f"    !! {lang} suite SKIPPED (KylinMask checkout not found at {kdir})")
+        return False
+    if km_native_lib(kdir) is None:
+        print(f"    !! {lang} suite SKIPPED (KylinMask native lib not built at "
+              f"{Path(kdir) / KM_NATIVE_REL})")
+        return False
+    return True
+
+
+def _run_ts(kdir: str, env) -> None:
+    if not _ts_suite_ready(kdir):
+        return
+    print("==> TS adapter: install deps + unit & conformance (node --test)")
+    run([npm(), "ci"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
+    run([npm(), "test"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
+
+
+def _run_python(kdir: str, env) -> None:
+    if not _py_suite_ready(kdir):
+        return
+    if km_native_lib(kdir):
+        env["KYLINMASK_LIB"] = str(km_native_lib(kdir))
+    print("==> Python adapter: conformance (pytest)")
+    run([py(), "-m", "pytest", PY_TESTS, "-q"], env=env)
+
+
+def _run_rust(kdir: str, env) -> None:
+    if not _native_suite_ready(kdir, "rust"):
+        return
+    if not shutil.which("cargo"):
+        print("    !! rust suite SKIPPED (cargo not found on PATH)")
+        return
+    print("==> Rust adapter: conformance (cargo run)")
+    run(["cargo", "run", "--quiet", "--manifest-path",
+         str(REPO_ROOT / "test/runners/rust/Cargo.toml")], env=env)
+
+
+def _run_go(kdir: str, env) -> None:
+    if not _native_suite_ready(kdir, "go"):
+        return
+    if not shutil.which("go"):
+        print("    !! go suite SKIPPED (go not found on PATH)")
+        return
+    print("==> Go adapter: conformance (go run)")
+    run(["go", "run", "./test/runners/go"], cwd=REPO_ROOT, env=env)
+
+
+def _run_jslite(kdir: str, env) -> None:
+    # js-lite loads KylinMask's pure-JS engine (no native lib build needed),
+    # so only the checkout matters — same guard as the TS suite.
+    if not Path(kdir).is_dir():
+        print(f"    !! jslite suite SKIPPED (KylinMask checkout not found at {kdir})")
+        return
+    if not shutil.which("node"):
+        print("    !! jslite suite SKIPPED (node not found on PATH)")
+        return
+    print("==> JSLite adapter: conformance (node run.js)")
+    run([node(), "test/runners/jslite/run.js"], cwd=REPO_ROOT, env=env)
+
+
+def _run_dart(kdir: str, env) -> None:
+    if not _native_suite_ready(kdir, "dart"):
+        return
+    if not shutil.which("dart"):
+        print("    !! dart suite SKIPPED (dart not found on PATH)")
+        return
+    print("==> Dart adapter: conformance (dart run bin/conformance.dart)")
+    # `dart` often resolves to dart.bat (flutter) on Windows — batch launchers
+    # need a shell.
+    run(["dart", "run", "bin/conformance.dart"], cwd=REPO_ROOT / "test/runners/dart",
+        env=env, shell=os.name == "nt")
+
+
+def _run_swift(kdir: str, env) -> None:
+    if not _native_suite_ready(kdir, "swift"):
+        return
+    if not shutil.which("swift"):
+        print("    !! swift suite SKIPPED (swift not found on PATH — macOS/Linux only)")
+        return
+    print("==> Swift adapter: conformance (swift run)")
+    run(["swift", "run"], cwd=REPO_ROOT / "test/runners/swift", env=env)
+
+
+def _run_cpp(kdir: str, env) -> None:
+    if not _native_suite_ready(kdir, "cpp"):
+        return
+    if not (shutil.which("cmake") and shutil.which("c++")):
+        print("    !! cpp suite SKIPPED (cmake or C++ compiler not found on PATH)")
+        return
+    print("==> C++ adapter: conformance (cmake build + run)")
+    build_dir = Path(tempfile.mkdtemp(prefix="kylinlogger-cpp-conf-"))
+    run(["cmake", "-S", str(REPO_ROOT / "test/runners/cpp"),
+         "-B", str(build_dir)], env=env)
+    run(["cmake", "--build", str(build_dir), "--config", "Release"], env=env)
+    cfg_suffix = "Release" if os.name == "nt" else ""
+    exe = build_dir / "kylinlogger-conformance" / cfg_suffix / "kylinlogger-conformance" if cfg_suffix else build_dir / "kylinlogger-conformance"
+    if not exe.is_file():
+        # fallback: some generators drop the binary directly in build_dir
+        exe = build_dir / "kylinlogger-conformance"
+    run([str(exe)], env=env)
+
+
+def _run_java(kdir: str, env) -> None:
+    if not _native_suite_ready(kdir, "java"):
+        return
+    if os.name != "nt":
+        # The Java runner currently ships a Windows build.bat only.
+        print("    !! java suite SKIPPED (runner build.bat is Windows-only)")
+        return
+    if not (shutil.which("javac") and shutil.which("java")):
+        print("    !! java suite SKIPPED (javac/java not found on PATH)")
+        return
+    print("==> Java adapter: conformance (build + run)")
+    # build.bat is a Windows batch file — requires a shell.
+    run(["cmd", "/c", str(REPO_ROOT / "test/runners/java/build.bat")], env=env)
+
+
+def _run_kotlin(kdir: str, env) -> None:
+    if not _native_suite_ready(kdir, "kotlin"):
+        return
+    gradle = shutil.which("gradle")
+    if not gradle:
+        # Try the local cached Gradle 8.x distribution used by the runner.
+        print("    !! kotlin suite SKIPPED (gradle not found on PATH)")
+        return
+    print("==> Kotlin adapter: conformance (gradle run)")
+    # gradle on Windows may be gradle.bat — needs a shell.
+    run([gradle, "-p", str(REPO_ROOT / "test/runners/kotlin"), "run", "--console=plain", "-q"],
+        env=env, shell=os.name == "nt")
+
+
 def cmd_test(args) -> None:
     print(f"==> [{APP_NAME_TITLE}] test")
     kdir = kylinmask_dir()
     env = os.environ.copy()
     env.setdefault("KYLINMASK_DIR", kdir)
 
-    if _ts_suite_ready(kdir):
-        print("==> TS adapter: install deps + unit & conformance (node --test)")
-        run([npm(), "ci"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
-        run([npm(), "test"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
-    else:
-        print("    !! TS suite SKIPPED (KylinMask js-lite engine unavailable)")
-
-    if _py_suite_ready(kdir):
-        if km_native_lib(kdir):
-            env["KYLINMASK_LIB"] = str(km_native_lib(kdir))
-        print("==> Python adapter: conformance (pytest)")
-        run([py(), "-m", "pytest", PY_TESTS, "-q"], env=env)
-    else:
-        print("    !! Python suite SKIPPED (KylinMask native lib unavailable)")
+    _run_ts(kdir, env)
+    _run_python(kdir, env)
+    for lang in ("rust", "go", "jslite", "dart", "swift", "cpp", "java", "kotlin"):
+        globals()[f"_run_{lang}"](kdir, env)
 
 
 # =====================================================================
@@ -483,10 +623,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def print_matrix() -> None:
     print(f"App:       {APP_NAME_TITLE} ({APP_NAME})")
-    print(f"Type:      SDK — TS/Node + Python adapters (project_form: sdk)")
-    print("Components:")
-    print(f"  - TS/Node   {TS_ADAPTER}  -> {PACKAGES_DIR}/kylinlogger-<ver>.tgz")
-    print(f"  - Python    {PY_ADAPTER}  -> {PACKAGES_DIR}/kylinlogger-<ver>-py3-none-any.whl + .tar.gz")
+    print(f"Type:      SDK — multi-language adapters (project_form: sdk)")
+    print("Adapters (per-language conformance runner in test/runners/):")
+    for lang, adapter, runner in RUNNERS:
+        print(f"  - {lang:<7} {adapter}  (runner: {runner})")
     print("Distribution: KylinArtifacts (product kylinlogger; tarball platform 'any', wheel 'py3-none')")
     print("Dependency:   KylinMask SDK (KYLINMASK_DIR) — one-way, never the reverse")
     print("CI parity:    ci.yml / release.yml call this script (one subcommand per job)")

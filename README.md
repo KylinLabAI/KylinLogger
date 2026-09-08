@@ -23,10 +23,23 @@ One-way dependency: `app → KylinLogger → KylinMask`.
 
 ## Adapters
 
+Each adapter is a standalone package implementing the 9 core modules
+(adapter, envelope, level-gate, trace-context, device-id, async-queue,
+redaction-sink, destinations, path-resolver) with redaction always delegated
+to the KylinMask SDK `logger-v1` profile (fail-closed).
+
 | Adapter | Wraps | Runtime |
 |---|---|---|
 | [adapters/ts](adapters/ts/) | pino 9.x | Node.js 20/22 LTS, Electron |
 | [adapters/python](adapters/python/) | loguru 0.7.x | CPython 3.11/3.12 |
+| [adapters/rust](adapters/rust/) | — | Rust 2021 (edition) |
+| [adapters/jslite](adapters/jslite/) | — | Any JS engine (zero-dep) |
+| [adapters/dart](adapters/dart/) | — | Dart ≥3.0 |
+| [adapters/swift](adapters/swift/) | — | Swift 5.9 (macOS 12+) |
+| [adapters/cpp](adapters/cpp/) | — | C++17 (header-only) |
+| [adapters/java](adapters/java/) | — | JDK 21 (zero deps) |
+| [adapters/go](adapters/go/) | — | Go 1.21 (cgo→KylinMask) |
+| [adapters/kotlin](adapters/kotlin/) | — | Kotlin/JVM 17 (Gradle) |
 
 ## Getting Started
 
@@ -56,7 +69,7 @@ logger.info("component", "user updated", {"user_id": 42})
 
 ## Project Structure
 
-- `adapters/` — per-language adapters (TS + Python), each a standalone package
+- `adapters/` — per-language adapters (ts, python, rust, jslite, dart, swift, cpp, java, go, kotlin), each a standalone package
 - `test/` — centralized conformance suite (canonical fixtures + per-language runners)
 - `docs/` — engineering docs via symlinks into `kylin_app` (see `docs/references.md`)
 - `dist/` — centralized distribution root (packages / build / out; gitignored)
@@ -83,9 +96,10 @@ cd adapters/ts && npm install && npm run build && npm test
 # Python adapter
 cd adapters/python && pip install -e . && pytest
 
-# Conformance suite (both adapters against shared fixtures)
-python scripts/run_conformance.py
-```
+# Conformance suite — ALL adapters against the SAME shared fixtures
+# (test/fixtures/conformance.json). Suites whose toolchain is absent are
+# skipped with a warning; KylinMask is provisioned via KYLINMASK_DIR.
+python tools/build.py test
 
 ## Contributing
 
