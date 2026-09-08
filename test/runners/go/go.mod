@@ -1,0 +1,22 @@
+// Go conformance suite — every E2E-* case from ta_plan.md, run against the
+// BUILT adapter with the real KylinMask engine (SC8). Mirrors
+// test/runners/rust/src/main.rs and reads the SAME shared fixtures
+// (test/fixtures/conformance.json).
+//
+// Run: go run ./test/runners/go
+
+module kylinlogger-conformance
+
+go 1.21
+
+require (
+	ai.kylinlab/kylinlogger v0.0.0
+	ai.kylinlab/kylinmask v0.0.0
+)
+
+replace ai.kylinlab/kylinlogger => ../../../adapters/go/kylinlogger
+
+// One-way dependency (KylinLogger -> KylinMask): same wrapper module and
+// layout as the adapter (see adapters/go/kylinlogger/go.mod for the
+// `wrappers/go/go.mod` prerequisite).
+replace ai.kylinlab/kylinmask => ../../../../../KylinMask/KylinMask/wrappers/go
