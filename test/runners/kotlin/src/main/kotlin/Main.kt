@@ -504,7 +504,12 @@ private fun runSuite(): Int {
                 val host = System.getenv("COMPUTERNAME")
                     ?: System.getenv("HOSTNAME")
                     ?: ""
-                noRaw(Json.write(line), listOf(host), "device-id")
+                // HOSTNAME is a *shell* variable that is not exported on macOS
+                // and on most non-bash shells, so it resolves to "" and every
+                // string contains "" — an unguarded check reports a false leak.
+                // Assert only when the machine name is actually known.
+                if (host.isEmpty()) null
+                else noRaw(Json.write(line), listOf(host), "device-id")
             }
     }
 

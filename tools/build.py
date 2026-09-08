@@ -265,12 +265,36 @@ def _run_ts(kdir: str, env) -> None:
     run([npm(), "test"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
 
 
+def _py_ensure_deps() -> None:
+    """Make the Python adapter importable, installing its runtime deps if needed.
+
+    The conformance suite imports the adapter straight out of
+    adapters/python/src (see test/runners/python/conftest.py), but the
+    adapter's runtime dependencies live only in pyproject.toml. On a fresh
+    checkout — a CI runner or a new laptop — `pytest` therefore dies at
+    collection time with ModuleNotFoundError before a single case runs. Install
+    the adapter in editable mode first so its declared deps are present.
+    """
+    probe_env = os.environ.copy()
+    src = str(REPO_ROOT / PY_ADAPTER / "src")
+    probe_env["PYTHONPATH"] = src + os.pathsep + probe_env.get("PYTHONPATH", "")
+    probe = subprocess.run([py(), "-c", "import kylinlogger"],
+                           cwd=str(REPO_ROOT), env=probe_env,
+                           capture_output=True)
+    if probe.returncode == 0:
+        return
+    print("    info: Python adapter deps missing — `pip install -e adapters/python`")
+    run([py(), "-m", "pip", "install", "--quiet", "-e", "."],
+        cwd=REPO_ROOT / PY_ADAPTER)
+
+
 def _run_python(kdir: str, env) -> None:
     if not _py_suite_ready(kdir):
         return
     if km_native_lib(kdir):
         env["KYLINMASK_LIB"] = str(km_native_lib(kdir))
     print("==> Python adapter: conformance (pytest)")
+    _py_ensure_deps()
     run([py(), "-m", "pytest", PY_TESTS, "-q"], env=env)
 
 
@@ -285,14 +309,48 @@ def _run_rust(kdir: str, env) -> None:
          str(REPO_ROOT / "test/runners/rust/Cargo.toml")], env=env)
 
 
-def _run_go(kdir: str, env) -> None:
+def _go_suite_ready(kdir: str) -> bool:
+    """Go needs KylinMask's cgo wrapper, which must itself compile first.
+
+    The wrapper is upstream (KylinMask is a one-way dependency). If it does not
+    build, that is not a KylinLogger defect — skip the suite loudly instead of
+    failing the KylinLogger quality gate on someone else's broken code.
+    """
     if not _native_suite_ready(kdir, "go"):
-        return
+        return False
     if not shutil.which("go"):
         print("    !! go suite SKIPPED (go not found on PATH)")
+        return False
+    wrapper = Path(kdir) / "wrappers" / "go"
+    if not (wrapper / "go.mod").is_file():
+        print(f"    !! go suite SKIPPED (KylinMask Go wrapper not found at {wrapper})")
+        return False
+    probe_env = os.environ.copy()
+    probe_env["CGO_CFLAGS"] = f"-I{Path(kdir) / 'core' / 'include'}"
+    probe_env["CGO_LDFLAGS"] = f"-L{Path(kdir) / KM_NATIVE_REL} -lkylinmask"
+    probe = subprocess.run(["go", "build", "./..."], cwd=str(wrapper),
+                           env=probe_env, capture_output=True)
+    if probe.returncode != 0:
+        print("    !! go suite SKIPPED (KylinMask Go wrapper does not compile — "
+              "upstream dependency defect, not a KylinLogger failure)")
+        for line in probe.stderr.decode("utf-8", "replace").strip().splitlines()[:4]:
+            print(f"       {line}")
+        return False
+    return True
+
+
+def _run_go(kdir: str, env) -> None:
+    if not _go_suite_ready(kdir):
         return
     print("==> Go adapter: conformance (go run)")
-    run(["go", "run", "./test/runners/go"], cwd=REPO_ROOT, env=env)
+    # cgo: the KylinMask wrapper #includes kylinmask.h and links the built
+    # native lib, so both search paths must be exported.
+    env["CGO_CFLAGS"] = f"-I{Path(kdir) / 'core' / 'include'}"
+    env["CGO_LDFLAGS"] = f"-L{Path(kdir) / KM_NATIVE_REL} -lkylinmask"
+    # The runner is its own Go module (test/runners/go/go.mod). `go run` must
+    # execute *inside* it — from the repo root Go errors with "cannot find main
+    # module" because the repo root itself has no go.mod.
+    run(["go", "run", "."], cwd=REPO_ROOT / "test/runners/go", env=env)
 
 
 def _run_jslite(kdir: str, env) -> None:
@@ -387,18 +445,33 @@ def cmd_test(args) -> None:
 
     langs = ("ts", "python", "rust", "go", "jslite", "dart", "swift", "cpp",
              "java", "kotlin")
-    executed = set()
+    results: dict[str, str] = {}
     for lang in langs:
         before = _RUN_CALLS            # a suite that skips issues no subprocess
-        globals()[f"_run_{lang}"](kdir, env)
-        if _RUN_CALLS > before:
-            executed.add(lang)
+        try:
+            globals()[f"_run_{lang}"](kdir, env)
+        except subprocess.CalledProcessError as exc:
+            # Keep going: aborting on the first red suite hides every other
+            # adapter's result and turns the matrix into a coin flip.
+            results[lang] = f"FAIL (exit {exc.returncode})"
+            continue
+        results[lang] = "PASS" if _RUN_CALLS > before else "SKIPPED"
+
+    print("==> conformance matrix")
+    for lang in langs:
+        print(f"    {lang:<7} {results.get(lang, 'SKIPPED')}")
 
     required = [s.strip() for s in (args.require or "").split(",") if s.strip()]
-    missing = [lang for lang in required if lang not in executed]
-    if missing:
-        sys.exit("error: required conformance suite(s) did not run: "
-                 f"{', '.join(missing)} (toolchain or KylinMask unavailable)")
+    missing = [lang for lang in required if results.get(lang) != "PASS"]
+    failed = [lang for lang, r in results.items() if r.startswith("FAIL")]
+    if missing or failed:
+        if missing:
+            print("error: required conformance suite(s) did not pass: "
+                  f"{', '.join(missing)}")
+        if failed:
+            print("error: conformance suite(s) FAILED: " + ", ".join(failed))
+        sys.exit(1)
+    print("==> quality gate PASSED (all executed suites green)")
 
 
 # =====================================================================

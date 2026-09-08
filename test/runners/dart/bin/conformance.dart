@@ -481,9 +481,16 @@ Future<int> runSuite() async {
     final line = firstOrNull(readAllLines(ws));
     req(line != null, 'line present');
     req(matchesDeviceId(line!['device_id'] as String), 'device_id pattern');
-    final host = EnvStore.get('COMPUTERNAME') ?? EnvStore.get('HOSTNAME') ?? '';
-    final err = noRaw(jsonEncode(line), <String>[host], 'device-id');
-    if (err != null) throw ConformanceError(err);
+    // Platform.localHostname is the reliable cross-platform hostname source;
+    // the HOSTNAME env var is a *shell* variable that is not exported on macOS
+    // and on most non-bash shells, so it resolves to "" and every string
+    // contains "" — an unguarded check reports a false leak. Assert only when
+    // the machine name is actually known.
+    final host = Platform.localHostname;
+    if (host.isNotEmpty) {
+      final err = noRaw(jsonEncode(line), <String>[host], 'device-id');
+      if (err != null) throw ConformanceError(err);
+    }
   });  // ----------------------------------------------------------------- E5
   await check(failures, 'E2E-RED-1 [core]', () async {
     final c = caseAt(f, 'redaction', 0);

@@ -717,9 +717,16 @@ func runSuite() int {
 		if err := assertTrue(matchesDeviceID(str(line["device_id"])), "device_id pattern"); err != nil {
 			return err
 		}
-		host := os.Getenv("COMPUTERNAME")
+		host, herr := os.Hostname()
+		if herr != nil || host == "" {
+			host = os.Getenv("COMPUTERNAME")
+		}
+		// HOSTNAME is a *shell* variable that is not exported on macOS and on
+		// most non-bash shells, so it resolves to "" and every string contains
+		// "" — an unguarded check reports a false leak. Assert only when the
+		// machine name is actually known.
 		if host == "" {
-			host = os.Getenv("HOSTNAME")
+			return nil
 		}
 		return noRaw(jsonOf(line), []string{host}, "device-id")
 	})

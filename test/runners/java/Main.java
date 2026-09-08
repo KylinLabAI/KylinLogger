@@ -668,8 +668,12 @@ public class Main {
             if (host == null) {
                 host = Env.get("HOSTNAME");
             }
-            if (host == null) {
-                host = "";
+            // HOSTNAME is a *shell* variable that is not exported on macOS and
+            // on most non-bash shells, so it resolves to "" and every string
+            // contains "" — an unguarded check reports a false leak. Assert
+            // only when the machine name is actually known.
+            if (host == null || host.isEmpty()) {
+                return null;
             }
             return noRaw(line.toString(), new String[]{host}, "device-id");
         });

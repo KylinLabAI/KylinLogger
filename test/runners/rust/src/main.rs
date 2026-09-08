@@ -516,6 +516,13 @@ fn run_suite() -> i32 {
         let host = env::var("COMPUTERNAME")
             .or_else(|_| env::var("HOSTNAME"))
             .unwrap_or_default();
+        // HOSTNAME is a *shell* variable that is not exported on macOS and on
+        // most non-bash shells, so this resolves to "" and every string
+        // contains "" — an unguarded check reports a false leak. Assert only
+        // when the machine name is actually known.
+        if host.is_empty() {
+            return Ok(());
+        }
         no_raw(&line.to_string(), &[host.as_str()], "device-id")
     });
 

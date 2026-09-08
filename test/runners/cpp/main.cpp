@@ -625,6 +625,11 @@ static int run_suite() {
         auto host = kylinlogger::platform::get_env("COMPUTERNAME");
         if (!host) host = kylinlogger::platform::get_env("HOSTNAME");
         std::string hostname = host ? *host : "";
+        // HOSTNAME is a *shell* variable that is not exported on macOS and on
+        // most non-bash shells, so it resolves to "" and every string contains
+        // "" — an unguarded check reports a false leak. Assert only when the
+        // machine name is actually known.
+        if (hostname.empty()) return std::nullopt;
         return no_raw(line.to_string(), {hostname}, "device-id");
     });
 

@@ -521,8 +521,15 @@ func runSuite() -> Int32 {
         let lines = readAllLines(ws)
         guard let line = lines.first else { throw fail("line present") }
         try expectTrue(matchesDeviceId((line["device_id"] as? String) ?? ""), "device_id pattern")
-        let host = envVar("COMPUTERNAME") ?? envVar("HOSTNAME") ?? ""
-        try noRaw(readAllText(ws), [host], "device-id")
+        // ProcessInfo is the reliable cross-platform hostname source; the
+        // HOSTNAME env var is a *shell* variable that is not exported on macOS
+        // and on most non-bash shells, so it resolves to "" and every string
+        // contains "" — an unguarded check reports a false leak. Assert only
+        // when the machine name is actually known.
+        let host = ProcessInfo.processInfo.hostName
+        if !host.isEmpty {
+            try noRaw(readAllText(ws), [host], "device-id")
+        }
     }
 
     // ----------------------------------------------------------------- E5
