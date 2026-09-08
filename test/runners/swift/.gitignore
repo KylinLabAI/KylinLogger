@@ -1,0 +1,4 @@
+# SwiftPM build artifacts (in-place builds)
+.build/
+.swiftpm/
+Package.resolved
