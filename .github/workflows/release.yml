@@ -134,7 +134,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"     # v0.1.0 -> 0.1.0 (publisher normalizes)
+          # Forward the FULL v-prefixed tag (v0.1.0) — <version> stays
+          # byte-identical to the tag; NO v-stripping in the publish path.
           python3 tools/build.py publish \
-            --version "$VERSION" \
+            --version "${GITHUB_REF_NAME}" \
             --notes "KylinLogger ${GITHUB_REF_NAME} (TS + Python adapters)"

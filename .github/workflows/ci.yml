@@ -202,7 +202,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"        # v0.1.0-rc1 -> 0.1.0-rc1 (KylinArtifacts keeps the -rcN build suffix)
+          # Forward the FULL v-prefixed tag (v0.1.0-rc1) — <version> stays
+          # byte-identical to the tag; NO v-stripping in the publish path.
           python3 tools/build.py publish \
-            --version "$VERSION" \
+            --version "${GITHUB_REF_NAME}" \
             --notes "KylinLogger ${GITHUB_REF_NAME} internal test build"

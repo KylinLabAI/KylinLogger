@@ -636,6 +636,8 @@ def cmd_e2e(args) -> None:
 # ci.yml; official channel for release.yml). Mirrors the KylinMask release
 # contract: product `kylinlogger`, npm tarball -> platform `any`, wheel ->
 # platform `py3-none` (wheel filenames are kept canonical for pip).
+# <version> is the FULL v-prefixed tag (v0.1.0-rc1), byte-identical to the
+# tag — the publish path never strips the `v`.
 # =====================================================================
 GITEE_KYLINARTIFACTS = "https://gitee.com/KylinLab/KylinArtifacts.git"
 
@@ -733,7 +735,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(fn=cmd_e2e)
 
     c = sub.add_parser("publish", help="publish packages to KylinArtifacts")
-    c.add_argument("--version", required=True, help="version to publish, e.g. 0.1.0")
+    c.add_argument("--version", required=True,
+                   help="FULL v-prefixed tag (v0.1.0 / v0.1.0-rc1) — byte-identical "
+                        "to the tag; a bare 0.1.0 is accepted and re-prefixed by the store")
     c.add_argument("--notes", default="", help="release notes text")
     c.set_defaults(fn=cmd_publish)
     return p

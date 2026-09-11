@@ -64,7 +64,7 @@ python tools/build.py package
 python tools/build.py e2e
 
 # Publish packages to KylinArtifacts (product kylinlogger)
-python tools/build.py publish --version 0.1.0 --notes "KylinLogger 0.1.0"
+python tools/build.py publish --version v0.1.0 --notes "KylinLogger v0.1.0"
 ```
 
 ## Artifacts
