@@ -19,10 +19,12 @@ target_include_directories(kylinlogger_cpp INTERFACE
 target_compile_features(kylinlogger_cpp INTERFACE cxx_std_17)
 
 # One-way dependency: KylinLogger -> KylinMask (redaction-sink only).
+# KYLINMASK_DIR points at the KylinMask BINARY package (vendor cache pulled
+# from KylinArtifacts via `tools/build.py kylinmask-pull`); the package's
+# include/ carries kylinmask.h + the header-only C++ wrapper kylinmask.hpp.
 # Guard against a defined-but-empty KYLINMASK_DIR (would yield a broken
-# "/wrappers/cpp/include" include path).
+# "/include" include path).
 if(DEFINED ENV{KYLINMASK_DIR} AND NOT "$ENV{KYLINMASK_DIR}" STREQUAL "")
     target_include_directories(kylinlogger_cpp INTERFACE
-        "$ENV{KYLINMASK_DIR}/wrappers/cpp/include"
-        "$ENV{KYLINMASK_DIR}/core/include")
+        "$ENV{KYLINMASK_DIR}/include")
 endif()

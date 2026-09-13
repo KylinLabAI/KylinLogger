@@ -22,10 +22,15 @@ import (
 	"ai.kylinlab/kylinlogger"
 )
 
-const (
-	service      = "conformance-svc"
-	defaultKMDir = "C:/Users/kylin/dev/Workspace/KylinMask/KylinMask"
-)
+const service = "conformance-svc"
+
+// defaultKMDir: the gitignored vendor cache (<repoRoot>/vendor/kylinmask),
+// resolved relative to this file. Env KYLINMASK_DIR (exported by
+// tools/build.py) always wins; this only covers direct `go run` invocations.
+var defaultKMDir = func() string {
+	_, file, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(file), "..", "..", "..", "vendor", "kylinmask")
+}()
 
 var envelopeFields = []string{
 	"timestamp", "level", "service", "trace_id", "span_id",

@@ -1,10 +1,11 @@
 // redaction-sink - delegates masking of the final envelope to KylinMask
 // logger-v1 (ACR-5, tech_design 4.1/5.4/6.4). No local deny-list and no raw
 // fallback exist here: the profile (incl. key_denylist) is read from the
-// KylinMask checkout (KYLINMASK_DIR), and the engine is KylinMask's own js-lite
-// engine (wrappers/js-lite/lib/engine.js, loaded by relative path - zero-dep).
-// Fail-closed: on any engine/parse error the caller writes a safe `***`
-// placeholder - never the raw envelope.
+// KylinMask BINARY package (KYLINMASK_DIR - the gitignored vendor cache pulled
+// from KylinArtifacts, or a dev override), and the engine is KylinMask's
+// published js-lite engine (wrappers/js-lite/lib/engine.js, loaded by path -
+// zero-dep). Fail-closed: on any engine/parse error the caller writes a safe
+// `***` placeholder - never the raw envelope.
 'use strict';
 
 const fs = require('node:fs');

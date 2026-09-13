@@ -53,8 +53,15 @@ python tools/build.py check-version --tag v0.1.0-rc1
 # Static checks (TS: tsc --noEmit; Python: compileall)
 python tools/build.py lint
 
-# Unit + conformance on the host (needs KylinMask, see below)
+# Provision the KylinMask one-way dependency as published BINARY packages
+# from KylinArtifacts -> gitignored vendor/kylinmask/ cache (sha256-verified;
+# never a source checkout). Re-run as needed; --force re-downloads,
+# --version <v> pins a release (default: latest published).
+python tools/build.py kylinmask-pull
+
+# Unit + conformance on the host (provision KylinMask with the command above first)
 python tools/build.py test
+python tools/build.py test --require ts,python   # CI: named suites must PASS
 
 # Build both packages into dist/packages/ (+ .sha256 checksums)
 python tools/build.py package
@@ -84,16 +91,55 @@ via `npm install` and the wheel via `pip install` into clean temp
 directories, then asserts envelope shape (9 fields) and that no raw secret
 leaks into the output — the same contract as the CI `e2e-core` job.
 
+## KylinMask binary dependency
+
+KylinLogger has a strict one-way dependency `KylinLogger → KylinMask`,
+consumed **binary-only from KylinArtifacts** — no source checkout, no source
+build. `kylinmask-pull` downloads the published, sha256-verified packages for
+the host platform into the gitignored `vendor/kylinmask/` cache (the
+node_modules analogy; see `.gitignore`). CI (`.github/workflows/ci.yml`) runs
+the exact same pull before `test` and `e2e`.
+
+Per-adapter bindings to the pulled package:
+
+| Suite(s) | Consumes from `vendor/kylinmask/` |
+|----------|-----------------------------------|
+| ts, jslite | `wrappers/js-lite/lib/engine.js` (published js-any) |
+| python | `wrappers/python/` published ctypes binding + native `lib/` |
+| rust, swift, cpp, kotlin, go | native `include/kylinmask.h` + `lib/` over the stable C ABI (dlopen / cgo / JNA facade) |
+| dart | `dart/` package (dart-any) + native `lib/` via dart:ffi |
+| java | `java/` (java-any; not yet published) + native `lib/` |
+
+Environment contract (exported by `build.py`; overridable by developers):
+
+- `KYLINMASK_DIR` — package root (defaults to `vendor/kylinmask/`).
+- `KYLINMASK_LIB` — explicit native library path (otherwise `<dir>/lib/`).
+- `KYLINMASK_PROFILE` — alternate `logger-v1.json` (otherwise
+  `<dir>/configs/profiles/logger-v1.json`).
+
+Loud-skip policy: a suite whose package asset, profile, or toolchain is
+missing issues a `!! <suite> SKIPPED (...)` line and is reported `SKIPPED` in
+the matrix — it never silently passes and never falls back to KylinMask
+source. `--require a,b` promotes named suites to must-`PASS` (CI requires
+`ts,python`).
+
+Known external prerequisites in KylinMask v0.1.0-rc1 (track upstream; the
+required gate stays red until rc2 republishes):
+
+- the rc1 native packages omit `configs/profiles/logger-v1.json` — every
+  redaction suite SKIPS until rc2;
+- no `java-any` asset is published yet (java suite also has a Windows-only
+  runner today);
+- the rc1 Go binding does not compile (`**C.char` / indexing errors) — the
+  go suite SKIPS as an upstream defect;
+- the rc1 darwin `libkylinmask.a` is a GNU/SysV archive Apple ld64 cannot
+  read — the C++ runner links the packaged `.dylib` instead.
+
 ## Environment requirements
 
-- Python 3.8+ (stdlib only; `test` needs pytest, `package` auto-installs
-  the `build` module when missing).
+- Python 3.8+ (stdlib only; `test` creates a gitignored `.venv/` with pytest,
+  `package` auto-installs the `build` module when missing).
 - Node.js 20+ with npm on `$PATH` (the TS adapter).
-- KylinMask SDK checkout — one-way dependency (KylinLogger → KylinMask):
-  - `KYLINMASK_DIR` points at the KylinMask checkout (defaults to the
-    documented local path).
-  - TS conformance loads KylinMask's js-lite engine (pure JS, no build).
-  - Python conformance loads the native lib via ctypes — run
-    `cargo build --release` in the KylinMask checkout first.
-  - When KylinMask is unavailable the affected suite is skipped with a
-    loud warning (CI always provisions it).
+- The KylinMask binary package provisioned via `kylinmask-pull` (see above);
+  when it is unavailable the affected suites SKIP with a loud warning (CI
+  always provisions it).

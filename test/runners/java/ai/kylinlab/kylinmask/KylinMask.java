@@ -6,14 +6,16 @@ import com.sun.jna.Pointer;
 
 /**
  * Minimal JNA binding over the KylinMask C-FFI core, API-compatible with the
- * structured "mask JSON" entry of the official Java wrapper
- * (KylinMask wrappers/java/.../KylinMask.java). Lives in the conformance
- * runner so the kylinlogger Java adapter stays dependency-free — the adapter
- * loads this class via reflection by fully-qualified name and only ever calls
+ * structured "mask JSON" entry of the published Java package
+ * (KylinMask java-any jar). Lives in the conformance runner so the
+ * kylinlogger Java adapter stays dependency-free — the adapter loads this
+ * class via reflection by fully-qualified name and only ever calls
  * {@code Engine(String)} + {@code Engine#maskJson(String)}.
  *
- * <p>Requires {@code libkylinmask} on {@code jna.library.path} (the built
- * cdylib, e.g. {@code <KYLINMASK_DIR>/target/release}).</p>
+ * <p>Requires {@code libkylinmask} on {@code jna.library.path} — the packaged
+ * cdylib in the binary package's {@code lib/} directory (the gitignored vendor
+ * cache {@code vendor/kylinmask/lib}, provisioned by
+ * {@code tools/build.py kylinmask-pull}).</p>
  */
 public final class KylinMask {
 

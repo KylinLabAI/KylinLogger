@@ -33,7 +33,10 @@ val ENVELOPE_FIELDS: List<String> = listOf(
     "device_id", "logger", "message", "fields",
 )
 
-const val DEFAULT_KM_DIR: String = "C:/Users/kylin/dev/Workspace/KylinMask/KylinMask"
+// KylinMask binary package root for direct invocations: the gitignored vendor
+// cache relative to the Gradle working dir (test/runners/kotlin: up 3 to repo
+// root). Env KYLINMASK_DIR (exported by tools/build.py) always wins.
+const val DEFAULT_KM_DIR: String = "../../../vendor/kylinmask"
 
 // ---------------------------------------------------------------------------
 // Fixtures + tiny helpers
@@ -186,25 +189,48 @@ private fun workspace(): File {
 /**
  * Process-env mutation via the JDK's private env maps (needs --add-opens).
  *
- * JDK 17/21 layout: `System.getenv(name)` reads
- * `ProcessEnvironment.theCaseInsensitiveEnvironment` (TreeMap, Windows), while
- * `System.getenv()` (the map) is an unmodifiable view over
- * `ProcessEnvironment.theEnvironment`. Mutating the wrapper's `m` field only
- * touches a COPY, so we must write both static maps directly.
+ * JDK 9+ layout: `ProcessEnvironment.theEnvironment` is a
+ * `HashMap<Variable, Value>` whose keys/values are the package-private
+ * `ProcessEnvironment.Variable`/`Value` types. `System.getenv()` is an
+ * unmodifiable String view over the SAME map, so writing it with plain
+ * String keys corrupts it (later `ProcessBuilder.environment()` throws
+ * ClassCastException: String cannot be cast to ProcessEnvironment$Variable).
+ * Keys/values must go through the package-private `valueOf(String)`
+ * factories. On Windows the second static map,
+ * `theCaseInsensitiveEnvironment`, is a plain `TreeMap<String,String>`.
  */
 private object Env {
-    private val maps: List<MutableMap<String, String>> = try {
+    // Each writer applies one set (v != null) / remove (v == null) to one map.
+    private val writers: List<(String, String?) -> Unit> = try {
         val pe = Class.forName("java.lang.ProcessEnvironment")
-        val out = mutableListOf<MutableMap<String, String>>()
-        for (name in listOf("theEnvironment", "theCaseInsensitiveEnvironment")) {
-            try {
-                val f = pe.getDeclaredField(name)
-                f.isAccessible = true
-                @Suppress("UNCHECKED_CAST")
-                (f.get(null) as? MutableMap<String, String>)?.let { out += it }
-            } catch (t: Throwable) {
-                // field absent on this JVM — keep whatever we found so far
+        val out = mutableListOf<(String, String?) -> Unit>()
+        try {
+            val f = pe.getDeclaredField("theEnvironment")
+            f.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val m = f.get(null) as MutableMap<Any?, Any?>
+            val keyOf = Class.forName("java.lang.ProcessEnvironment\$Variable")
+                .getDeclaredMethod("valueOf", String::class.java)
+                .apply { isAccessible = true }
+            val valOf = Class.forName("java.lang.ProcessEnvironment\$Value")
+                .getDeclaredMethod("valueOf", String::class.java)
+                .apply { isAccessible = true }
+            out += { k, v ->
+                val key = keyOf.invoke(null, k)
+                if (v != null) m[key] = valOf.invoke(null, v) else m.remove(key)
             }
+        } catch (_: NoSuchFieldException) {
+            // JDK without the Variable/Value map — the String-keyed map below
+            // (if present) is the only one.
+        }
+        try {
+            val f = pe.getDeclaredField("theCaseInsensitiveEnvironment")
+            f.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val m = f.get(null) as MutableMap<String, String>
+            out += { k, v -> if (v != null) m[k] = v else m.remove(k) }
+        } catch (_: NoSuchFieldException) {
+            // Non-Windows JVM — expected.
         }
         if (out.isEmpty()) throw IllegalStateException("no ProcessEnvironment maps")
         out
@@ -220,11 +246,11 @@ private object Env {
     fun get(k: String): String? = System.getenv(k)
 
     fun set(k: String, v: String) {
-        for (m in maps) m[k] = v
+        for (w in writers) w(k, v)
     }
 
     fun unset(k: String) {
-        for (m in maps) m.remove(k)
+        for (w in writers) w(k, null)
     }
 }
 

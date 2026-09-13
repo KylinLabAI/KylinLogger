@@ -60,8 +60,18 @@ Rules:
 
 - Redaction is **always** delegated to KylinMask `logger-v1` — NEVER add a
   local deny-list or raw fallback anywhere in this repo.
+- KylinMask is consumed **binary-only from KylinArtifacts**, never as a source
+  checkout: `python tools/build.py kylinmask-pull` downloads + sha256-verifies
+  the published packages into the gitignored `vendor/kylinmask/` cache
+  (node_modules analogy — never commit it). CI runs the same pull. Adapters
+  bind the stable C ABI / published per-language wrappers; `KYLINMASK_DIR`
+  (package root), `KYLINMASK_LIB` (explicit lib), and `KYLINMASK_PROFILE`
+  (alternate `logger-v1.json`) are the env contract, with the vendor cache as
+  the default. If a package/profile/toolchain is missing the conformance
+  suite SKIPS with a loud `!!` message — never a silent pass and never a
+  source fallback.
 - Each adapter is an independent package; no cross-adapter runtime dependency.
-- Conformance fixtures in `test/fixtures/` are the executable contract — both
+- Conformance fixtures in `test/` are the executable contract — both
   adapters MUST keep them green.
 
 ### Skeleton Rules

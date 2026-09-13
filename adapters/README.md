@@ -14,5 +14,8 @@ Rules:
 - Each adapter is standalone — no cross-adapter runtime dependency.
 - Redaction is always delegated to KylinMask `logger-v1`; never a local
   deny-list (see AGENTS.md).
+- KylinMask is consumed binary-only from KylinArtifacts via the gitignored
+  `vendor/kylinmask/` cache (`python tools/build.py kylinmask-pull`) — never a
+  source checkout; see tools/README.md.
 - Shared canonical fixtures live in `test/fixtures/`; both adapters keep them
   green.

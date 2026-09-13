@@ -2,3 +2,7 @@
 .build/
 .swiftpm/
 Package.resolved
+
+# Local path-dependency symlinks, materialized by tools/build.py
+# (.deps/kylinlogger -> ../../../../adapters/swift; node_modules analogy).
+.deps/

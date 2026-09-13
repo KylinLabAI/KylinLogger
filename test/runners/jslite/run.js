@@ -21,7 +21,9 @@ const FIXTURES = JSON.parse(
 );
 const SERVICE = FIXTURES.service;
 const ENVELOPE_FIELDS = FIXTURES.envelope_fields;
-const DEFAULT_KM_DIR = 'C:/Users/kylin/dev/Workspace/KylinMask/KylinMask';
+// KylinMask is the BINARY package in the gitignored vendor cache (node_modules-style),
+// provisioned by `python tools/build.py kylinmask-pull`; KYLINMASK_DIR overrides it.
+const DEFAULT_KM_DIR = path.join(__dirname_, '..', '..', '..', 'vendor', 'kylinmask');
 
 // ---------------------------------------------------------------------------
 // Tiny helpers

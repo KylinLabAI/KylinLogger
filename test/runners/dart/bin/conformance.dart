@@ -16,7 +16,11 @@ const List<String> envelopeFields = <String>[
   'timestamp', 'level', 'service', 'trace_id', 'span_id',
   'device_id', 'logger', 'message', 'fields',
 ];
-const String defaultKmDir = 'C:/Users/kylin/dev/Workspace/KylinMask/KylinMask';
+// defaultKmDir: the gitignored vendor cache (<repoRoot>/vendor/kylinmask).
+// Env KYLINMASK_DIR (exported by tools/build.py) always wins; this only covers
+// a direct `dart run bin/conformance.dart` from test/runners/dart (the
+// documented invocation).
+final String defaultKmDir = File('../../../vendor/kylinmask').absolute.path;
 
 // ---------------------------------------------------------------------------
 // Fixtures + tiny helpers
@@ -311,7 +315,7 @@ Future<int> runSuite() async {
   final libName = Platform.isWindows
       ? 'kylinmask.dll'
       : (Platform.isMacOS ? 'libkylinmask.dylib' : 'libkylinmask.so');
-  final libPath = '$kmNorm/target/release/$libName';
+  final libPath = '$kmNorm/lib/$libName';
   if (File(libPath).existsSync()) {
     EnvStore.set('KYLINMASK_LIB', libPath);
   }

@@ -11,9 +11,10 @@
 # Both are platform-independent, so the package jobs build once on ubuntu;
 # the `test` quality gate still runs the conformance suites on the 3-OS matrix.
 #
-# One-way dependency: KylinLogger -> KylinMask (KYLINMASK_DIR). The test jobs
-# clone KylinMask and build its native lib (cargo build --release) so the
-# Python conformance suite can load it via ctypes.
+# One-way dependency: KylinLogger -> KylinMask. The test jobs consume ONLY the
+# published KylinMask BINARY package from KylinArtifacts — provisioned via
+# `tools/build.py kylinmask-pull` into the gitignored vendor cache. No source
+# checkout, no native build (policy: consume libraries, never source).
 #
 # Local-script-first (Rule 0): every job calls the shared engine
 # `python3 tools/build.py <subcommand>` — no inline build/test logic.
@@ -66,7 +67,8 @@ jobs:
 
   # ------------------------------------------------------------------
   # Quality gate — unit + conformance on the 3-platform matrix. Tag-only.
-  # KylinMask is provisioned per runner (js-lite engine + native lib).
+  # KylinMask is provisioned per runner from its published binary package
+  # (KylinArtifacts) into the vendor cache — no source, no cargo build.
   # ------------------------------------------------------------------
   test:
     name: Tests (${{ matrix.os }})
@@ -91,22 +93,17 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
-      - name: Provision KylinMask SDK (one-way dependency)
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Provision KylinMask binary package (one-way dependency)
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        shell: bash
-        run: |
-          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/KylinLabAI/KylinMask.git" "$RUNNER_TEMP/KylinMask"
-          echo "KYLINMASK_DIR=$RUNNER_TEMP/KylinMask" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build KylinMask native lib (conformance C-FFI suites)
-        shell: bash
-        working-directory: ${{ runner.temp }}/KylinMask
-        run: cargo build --release
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 tools/build.py kylinmask-pull
       - name: Run tests (all-language unit + conformance)
         # build.py's `test` orchestrates every adapters/<lang> conformance
         # runner under test/runners/<lang>; suites whose toolchain is absent
-        # on a given OS are SKIPPED with a warning (never a hard fail).
+        # on a given OS — or whose KylinMask package asset is missing for the
+        # platform — are SKIPPED with a warning (never a hard fail).
         # `--require` promotes ts+python from "skip silently" to "must run":
         # without it a missing toolchain would let the gate pass untested.
         run: python3 tools/build.py test --require ts,python
@@ -156,18 +153,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Provision KylinMask SDK (one-way dependency)
+      - name: Provision KylinMask binary package (one-way dependency)
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        shell: bash
-        run: |
-          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/KylinLabAI/KylinMask.git" "$RUNNER_TEMP/KylinMask"
-          echo "KYLINMASK_DIR=$RUNNER_TEMP/KylinMask" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build KylinMask native lib (Python conformance)
-        shell: bash
-        working-directory: ${{ runner.temp }}/KylinMask
-        run: cargo build --release
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 tools/build.py kylinmask-pull
       - uses: actions/download-artifact@v4
         with:
           name: kylinlogger-packages

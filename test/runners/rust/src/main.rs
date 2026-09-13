@@ -18,7 +18,10 @@ const ENVELOPE_FIELDS: [&str; 9] = [
     "timestamp", "level", "service", "trace_id", "span_id",
     "device_id", "logger", "message", "fields",
 ];
-const DEFAULT_KM_DIR: &str = "C:/Users/kylin/dev/Workspace/KylinMask/KylinMask";
+// defaultKMDir: the gitignored vendor cache (<repoRoot>/vendor/kylinmask),
+// resolved at compile time relative to this crate. Env KYLINMASK_DIR (exported
+// by tools/build.py) always wins; this only covers direct `cargo run` calls.
+const DEFAULT_KM_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../vendor/kylinmask");
 
 // ---------------------------------------------------------------------------
 // Fixtures + tiny helpers

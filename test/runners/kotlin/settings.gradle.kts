@@ -7,11 +7,12 @@
 // from `test/fixtures/conformance.json` against it with the real KylinMask
 // engine (SC8).
 //
-// The KylinMask engine itself (`ai.kylinlab.kylinmask.MaskEngine` + the
-// Java/JNA binding) is compiled into the RUNNER from the canonical sibling
-// checkout — env `KYLINMASK_DIR`, else `Workspace/KylinMask/KylinMask` next to
-// `Workspace/KylinLogger/...` (the same layout `adapters/rust/Cargo.toml`
-// assumes) — so the KylinMask repo is never modified.
+// The KylinMask engine used by the runner is resolved REFLECTIVELY at runtime:
+// the repo-owned `ai.kylinlab.kylinmask.MaskEngine` + minimal JNA facade
+// (compiled from `src/main/java`) loads the published BINARY package that
+// `tools/build.py kylinmask-pull` stages into the gitignored vendor cache
+// (`KYLINMASK_DIR`, else `<repo>/vendor/kylinmask`). NO KylinMask source is
+// consumed.
 
 rootProject.name = "kylinlogger-conformance"
 

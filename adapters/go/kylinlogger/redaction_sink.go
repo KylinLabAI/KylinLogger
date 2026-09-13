@@ -1,10 +1,11 @@
 // redaction-sink — delegates masking of the final envelope to KylinMask
 // `logger-v1` (ACR-5, tech_design §4.1/§5.4/§6.4). No local deny-list and no
 // raw fallback exist here: the profile (incl. key_denylist) is read from the
-// KylinMask checkout (`KYLINMASK_DIR`), and the engine is KylinMask's own Go
-// wrapper (cgo over the native core, kylinmask.Engine). Fail-closed: on any
-// engine/parse error the caller writes a safe `***` placeholder — never the
-// raw envelope.
+// KylinMask binary package (`KYLINMASK_DIR` — the vendored package pulled from
+// KylinArtifacts, or a dev override), and the engine is KylinMask's published
+// Go binding (cgo over the packaged native lib, kylinmask.Engine). Fail-closed:
+// on any engine/parse error the caller writes a safe `***` placeholder — never
+// the raw envelope.
 
 package kylinlogger
 

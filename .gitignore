@@ -40,3 +40,14 @@ venv/
 
 # Rust
 target/
+
+# JVM — Gradle output is covered by build/; Eclipse/JDT-LS IDE compiles to
+# bin/. Scoped to JVM projects: Dart packages legitimately ship bin/ entrypoints.
+adapters/java/bin/
+adapters/kotlin/bin/
+test/runners/java/bin/
+test/runners/kotlin/bin/
+
+# Vendored binary dependencies (pulled from KylinArtifacts — node_modules analogy,
+# NEVER committed): tools/build.py kylinmask-pull -> vendor/kylinmask/
+vendor/

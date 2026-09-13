@@ -2,10 +2,12 @@
 fail-closed (ACR-5, tech_design §4.1/§5.4/§6.4).
 
 No local deny-list and no raw fallback exist here: the profile (incl.
-key_denylist) is read from the KylinMask package (`KYLINMASK_DIR`), and the
-engine is KylinMask's own Python wrapper (`<dir>/wrappers/python/kylinmask`).
-`KYLINMASK_JSLITE_DIR` + `KYLINMASK_PROFILE` target the js-lite engine and are
-unsupported for Python (skipped).
+key_denylist) is read from the KylinMask binary package (`KYLINMASK_DIR` — the
+vendored package pulled from KylinArtifacts, or a dev override), and the engine
+is KylinMask's own published Python binding
+(`<dir>/wrappers/python/kylinmask`), which loads the packaged native lib from
+`<dir>/lib/`. `KYLINMASK_JSLITE_DIR` + `KYLINMASK_PROFILE` target the js-lite
+engine and are unsupported for Python (skipped).
 """
 
 from __future__ import annotations
@@ -27,11 +29,11 @@ def _profile_path(base: str) -> str:
 
 
 def _ensure_native_lib_env(base: str) -> None:
-    """Point KYLINMASK_LIB at the built native library next to KYLINMASK_DIR.
+    """Point KYLINMASK_LIB at the packaged native library under KYLINMASK_DIR.
 
-    Only sets the env when the caller did not: the Python wrapper's own
-    discovery expects a `lib`-prefixed name that Rust does not produce on
-    Windows (`kylinmask.dll`), so without this the engine cannot load.
+    Only sets the env when the caller did not: the published binding resolves
+    the lib via KYLINMASK_LIB, and the binary package stages it in `lib/`
+    (Rust cdylib naming: `lib`-prefixed on Unix, unprefixed on Windows).
     """
     if os.environ.get("KYLINMASK_LIB"):
         return
@@ -41,12 +43,11 @@ def _ensure_native_lib_env(base: str) -> None:
         names = ("libkylinmask.dylib",)
     else:
         names = ("libkylinmask.so",)
-    for rel in ("target/release", "target/debug"):
-        for name in names:
-            candidate = os.path.join(base, rel, name)
-            if os.path.exists(candidate):
-                os.environ["KYLINMASK_LIB"] = candidate
-                return
+    for name in names:
+        candidate = os.path.join(base, "lib", name)
+        if os.path.exists(candidate):
+            os.environ["KYLINMASK_LIB"] = candidate
+            return
 
 
 def _build_engine():

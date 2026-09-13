@@ -12,10 +12,18 @@ set RUNNER_OUT=%~dp0out
 
 rem JNA is the only dependency of the runner; the adapter itself is dependency-free
 rem (it reaches the KylinMask engine via reflection into this runner's KylinMask class).
-set JNA_JAR=C:\Users\kylin\.gradle\caches\modules-2\files-2.1\net.java.dev.jna\jna\5.14.0\67bf3eaea4f0718cb376a181a629e5f88fa1c9dd\jna-5.14.0.jar
+rem JNA is a repo-owned test dependency (not part of any KylinMask package): fetch it
+rem once into the gitignored vendor cache from Maven Central if not already present.
+set JNA_VERSION=5.14.0
+set JNA_JAR=%ROOT%\vendor\kylinmask\java\jna-%JNA_VERSION%.jar
 if not exist "%JNA_JAR%" (
-  echo JNA jar not found: %JNA_JAR% 1>&2
-  exit /b 1
+  if not exist "%ROOT%\vendor\kylinmask\java" mkdir "%ROOT%\vendor\kylinmask\java"
+  echo Downloading JNA %JNA_VERSION% into the vendor cache...
+  curl -fL -o "%JNA_JAR%" "https://repo1.maven.org/maven2/net/java/dev/jna/jna/%JNA_VERSION%/jna-%JNA_VERSION%.jar"
+  if errorlevel 1 (
+    echo JNA download failed. Fetch it manually and save it as: %JNA_JAR% 1>&2
+    exit /b 1
+  )
 )
 
 if not exist "%ADAPTER_OUT%" mkdir "%ADAPTER_OUT%"
@@ -39,8 +47,10 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if "%KYLINMASK_DIR%"=="" set KYLINMASK_DIR=C:\Users\kylin\dev\Workspace\KylinMask\KylinMask
-set JNA_PATH=%KYLINMASK_DIR%\target\release
+rem KylinMask is the BINARY package in the gitignored vendor cache (provisioned
+rem by `python tools\build.py kylinmask-pull`); KYLINMASK_DIR overrides it.
+if "%KYLINMASK_DIR%"=="" set KYLINMASK_DIR=%ROOT%\vendor\kylinmask
+set JNA_PATH=%KYLINMASK_DIR%\lib
 
 java -Djna.library.path="%JNA_PATH%" -cp "%RUNNER_OUT%;%ADAPTER_OUT%;%JNA_JAR%" Main
 set CODE=%ERRORLEVEL%

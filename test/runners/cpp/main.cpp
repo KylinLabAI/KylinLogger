@@ -3,13 +3,15 @@
 // test/runners/rust/src/main.rs; reads the SAME shared fixtures
 // (test/fixtures/conformance.json). Stage I -> J gate: all cases green.
 //
-// Build (MSVC, from the repo root):
-//   cl /nologo /std:c++17 /EHsc test/runners/cpp/main.cpp ^
-//       /I adapters/cpp/include ^
-//       /I %KYLINMASK_DIR%/wrappers/cpp/include /I %KYLINMASK_DIR%/core/include ^
-//       %KYLINMASK_DIR%/target/release/kylinmask.dll.lib /Fe:kylinlogger-conformance.exe
-//   set PATH=%KYLINMASK_DIR%\target\release;%PATH%
-//   kylinlogger-conformance.exe
+// Build (preferred — CMake wires the packaged include/ + lib/ automatically):
+//   python tools/build.py kylinmask-pull
+//   cmake -S test/runners/cpp -B build/cpp-conf
+//   cmake --build build/cpp-conf
+//
+// KYLINMASK_DIR points at the KylinMask BINARY package (gitignored vendor
+// cache). The runner links the packaged dynamic lib (libkylinmask.dylib/.so /
+// kylinmask.dll.lib); the published darwin static .a is a GNU/SysV archive
+// Apple ld64 cannot read.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

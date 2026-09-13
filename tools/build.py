@@ -12,6 +12,7 @@ they call THIS script, one subcommand per job. Engineers run the exact same
 commands on a laptop, so a local build is byte-identical to what CI ships.
 
 Subcommands (mirror the CI jobs):
+    python tools/build.py kylinmask-pull                  # pull the KylinMask binary package (vendor cache)
     python tools/build.py check-version --tag v0.1.0     # version gate (ci.yml + release.yml)
     python tools/build.py lint                            # static checks (ci.yml lint)
     python tools/build.py test                            # unit + conformance on the host (ci.yml test)
@@ -24,17 +25,18 @@ Requirements:
     - Python 3.8+ (stdlib only, except: `test` needs pytest; `package` needs the `build` module —
       the script auto-installs `build` when missing)
     - Node.js 20+ (npm on PATH) for the TS adapter
-    - KylinMask SDK checkout (KYLINMASK_DIR) — one-way dependency (KylinLogger -> KylinMask):
-        TS conformance loads KylinMask's js-lite engine (pure JS, no build);
-        Python conformance loads the native lib via ctypes (cargo build --release required).
-      When KylinMask is absent the affected suite is SKIPPED with a loud warning
-      (CI always provisions it — see the "Provision KylinMask" steps in ci.yml).
+    - KylinMask binary package (one-way dependency KylinLogger -> KylinMask): pulled ALWAYS
+      from KylinArtifacts (`kylinmask-pull`) into the gitignored vendor cache
+      `vendor/kylinmask/` — never from a source checkout. `KYLINMASK_DIR` remains the dev
+      escape hatch (e.g. for KylinMask development). When the package is absent the affected
+      suite is SKIPPED with a loud warning (CI provisions it via `kylinmask-pull`).
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -42,7 +44,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import zlib
+import zipfile
 from pathlib import Path
 
 # =====================================================================
@@ -76,14 +81,23 @@ RUNNERS = [
 ]
 
 # KylinMask dependency (one-way: KylinLogger -> KylinMask).
-# Resolved at runtime by kylinmask_dir(). NEVER hardcode an absolute path here:
-# this constant used to hold a Windows C:\... default baked in by the generator
-# template, which silently disabled every conformance suite on macOS/Linux — the
-# quality gate then passed without actually testing anything.
-KM_NATIVE_REL = Path("target/release")
+# Consumed EXCLUSIVELY as the published binary package from KylinArtifacts
+# (product `kylinmask`), pulled by `kylinmask-pull` into the gitignored vendor
+# cache `vendor/kylinmask/` (node_modules analogy: a vendored dependency, never
+# committed, never a source checkout). `KYLINMASK_DIR` is the dev escape hatch.
+KM_PRODUCT = "kylinmask"
+KM_ASSET_LABELS = ("native", "python-any", "js-any", "java-any", "dart-any", "go")
+# Names the cdylib carries in the package's lib/ (Rust cdylib: `lib`-prefix on
+# Unix, none on Windows).
+KM_LIB_NAMES = ("libkylinmask.dylib", "libkylinmask.so", "kylinmask.dll",
+                "libkylinmask.dll")
 
 SCRIPT_DIR = Path(__file__).resolve().parent   # <repo>/tools
 REPO_ROOT = SCRIPT_DIR.parent                  # <repo>
+
+# Vendor cache (node_modules analogy): gitignored, never committed, assembled
+# by `kylinmask-pull` from the published binary packages.
+VENDOR_DIR = REPO_ROOT / "vendor" / "kylinmask"
 
 
 # =====================================================================
@@ -120,45 +134,307 @@ def node() -> str:
     return exe
 
 
-def _discover_kylinmask() -> str:
-    """Locate a KylinMask checkout in a sibling directory of this repo.
-
-    Layouts handled: <ws>/KylinMask  and  <ws>/KylinMask/KylinMask (the
-    repo-inside-folder convention used across this workspace).
-    """
-    for parent in list(REPO_ROOT.parents)[:3]:      # <ws>/<repo> -> <ws> -> ~/dev
-        for cand in (parent / "KylinMask", parent / "KylinMask" / "KylinMask"):
-            if (cand / "wrappers" / "js-lite" / "lib" / "engine.js").is_file() \
-                    or (cand / "Cargo.toml").is_file():
-                return str(cand)
-    return ""
+def _vendor_populated() -> bool:
+    """The vendor cache counts as populated once meta.json exists and at least
+    one usable engine landed — the native lib (native-backed suites) or the
+    js-lite engine (ts/jslite). Mirrors the swap guard in cmd_kylinmask_pull."""
+    return (VENDOR_DIR / "meta.json").is_file() and (
+        km_native_lib(str(VENDOR_DIR)) is not None
+        or km_js_lite_engine(str(VENDOR_DIR)).is_file())
 
 
 def kylinmask_dir() -> str:
-    """KylinMask checkout: KYLINMASK_DIR wins, else sibling discovery, else ''.
+    """KylinMask package root: KYLINMASK_DIR wins (dev escape hatch), else the
+    vendor cache, else ''.
 
     An empty result is NOT an error — every dependent suite then skips with a
-    loud warning. CI always provisions KylinMask, so this only affects local runs.
+    loud warning. CI provisions the cache via `kylinmask-pull`, so this only
+    affects local runs that have not pulled yet.
     """
-    return os.environ.get("KYLINMASK_DIR") or _discover_kylinmask()
+    env_dir = os.environ.get("KYLINMASK_DIR")
+    if env_dir:
+        return env_dir
+    return str(VENDOR_DIR) if _vendor_populated() else ""
+
+
+def km_lib_dir(kdir: str) -> Path:
+    """Directory holding the native lib inside a package/vendor tree."""
+    return Path(kdir) / "lib"
 
 
 def km_js_lite_engine(kdir: str) -> Path:
-    # The TS redaction-sink loads KylinMask's own js-lite engine (adapters/ts/src/redaction-sink.ts).
+    # The TS redaction-sink loads KylinMask's js-lite engine (adapters/ts/src/redaction-sink.ts).
+    # The vendor cache stages it at the same relative path as the source tree.
     return Path(kdir) / "wrappers" / "js-lite" / "lib" / "engine.js"
 
 
+def km_profile(kdir: str) -> Path:
+    return Path(kdir) / "configs" / "profiles" / "logger-v1.json"
+
+
 def km_native_lib(kdir: str) -> Path | None:
-    """Locate the built native lib (explicit KYLINMASK_LIB wins; else target/release)."""
+    """Locate the native lib (explicit KYLINMASK_LIB wins; else <dir>/lib)."""
     env_lib = os.environ.get("KYLINMASK_LIB")
     if env_lib and os.path.isfile(env_lib):
         return Path(env_lib)
-    rel = KM_NATIVE_REL
-    for name in ("libkylinmask.so", "libkylinmask.dylib", "kylinmask.dll"):
-        p = Path(kdir) / rel / name
+    for name in KM_LIB_NAMES:
+        p = km_lib_dir(kdir) / name
         if p.is_file():
             return p
     return None
+
+
+# =====================================================================
+# kylinmask-pull — provision the vendor cache from KylinArtifacts
+# =====================================================================
+def _km_host_platform() -> str:
+    """Host platform in the KylinArtifacts `<os>-<arch>` spelling (x64 canon)."""
+    import platform as _platform
+    arch = _platform.machine()
+    if sys.platform == "win32":
+        return "windows-x64"
+    if sys.platform == "darwin":
+        return "darwin-arm64" if arch == "arm64" else "darwin-x64"
+    return "linux-arm64" if arch in ("aarch64", "arm64") else "linux-x64"
+
+
+def _km_requested_version(args) -> str | None:
+    """Explicit --version, else $KYLINMASK_VERSION pin, else None (= latest)."""
+    v = (args.version or os.environ.get("KYLINMASK_VERSION") or "").strip()
+    return v or None
+
+
+def _km_pull_asset(tooling: Path, version: str | None, label: str, out_dir: Path) -> Path:
+    """Download one kylinmask asset via KylinArtifacts pull.py; return the file."""
+    plat = {"native": _km_host_platform(), "go": f"go-{_km_host_platform()}"}.get(label, label)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [py(), str(tooling / "scripts" / "pull.py"),
+           "--product", KM_PRODUCT, "--platform", plat, "--out", str(out_dir)]
+    if version:
+        cmd += ["--version", version]
+    run(cmd)
+    files = [p for p in out_dir.iterdir() if p.is_file() and not p.name.endswith(".sha256")]
+    if len(files) != 1:
+        # RuntimeError (not sys.exit): the per-label pull loop catches it and
+        # skips loudly like a missing asset, honoring the no-hard-fail policy.
+        raise RuntimeError(
+            f"expected exactly one downloaded asset for '{label}', got "
+            f"{[p.name for p in files]}")
+    return files[0]
+
+
+def _km_version_from_asset(asset: Path, label: str) -> str | None:
+    """Recover the published version from the asset filename
+    (kylinmask-<version>-<label-suffix>), e.g. kylinmask-v0.1.0-rc2-python-any.tar.gz.
+    Accepts both .tar.gz and .zip (the extract path handles both)."""
+    plat = _km_host_platform()
+    stem = {"native": plat, "go": f"go-{plat}"}.get(label, label)
+    name = asset.name
+    if name.startswith(f"{KM_PRODUCT}-"):
+        # Match the trailing `-<stem><ext>` (incl. the separator) so the
+        # returned version has no dangling dash.
+        for ext in (".tar.gz", ".zip"):
+            suffix = f"-{stem}{ext}"
+            if name.endswith(suffix):
+                return name[len(KM_PRODUCT) + 1:-len(suffix)]
+    return None
+
+
+def _km_extract(asset: Path, label: str, vendor: Path) -> None:
+    """Extract one published package into the vendor tree (source-tree layout).
+
+    Native:  lib/ + include/ (+ configs/profiles after the packaging handoff)
+    python:  wrappers/python/   (ctypes glue `kylinmask/`)
+    js:      wrappers/js-lite/lib/  (npm tarball `package/lib/engine.js`)
+    java:    java/           (JVM jars)
+    dart:    dart/           (pub package)
+    go:      go/             (cgo module + include/ + lib/)
+    """
+    dest = {"native": vendor,
+            "python-any": vendor / "wrappers" / "python",
+            "js-any": vendor / "wrappers" / "js-lite",
+            "java-any": vendor / "java",
+            "dart-any": vendor / "dart",
+            "go": vendor / "go"}[label]
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    try:
+        if asset.name.endswith(".zip"):
+            with zipfile.ZipFile(asset) as zf:
+                zf.extractall(dest)
+        else:
+            with tarfile.open(asset, "r:gz") as tf:
+                tf.extractall(dest)
+    except Exception:
+        # Never leave a partially-extracted tree behind — the caller treats the
+        # label as missing, and a half-written lib would look "usable" to the
+        # post-pull guards. Re-raise so the caller skips it loudly.
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+    # Layout remaps below apply to both archive formats (zip assets ship the
+    # same tree as the tarballs — npm pack nesting under `package/`, go-<plat>
+    # nesting under `go/`).
+    if label == "js-any":
+        # npm pack nests under `package/` — remap to the source-tree layout.
+        packed = dest / "package"
+        if packed.is_dir():
+            for entry in sorted(packed.iterdir()):
+                shutil.move(str(entry), str(dest / entry.name))
+            packed.rmdir()
+    if label == "go":
+        # The go-<plat> tarball nests the binding under `go/` beside include/
+        # and lib/. Flatten so the module root (go.mod) sits at vendor/go with
+        # headers + native lib beside it — the layout _go_suite_ready and the
+        # CGO_CFLAGS/CGO_LDFLAGS exports in _kylinmask_env expect.
+        inner = dest / "go"
+        if inner.is_dir():
+            for entry in ("include", "lib"):
+                side = dest / entry
+                if side.is_dir():
+                    shutil.move(str(side), str(inner / entry))
+            for entry in sorted(inner.iterdir()):
+                shutil.move(str(entry), str(dest / entry.name))
+            inner.rmdir()
+
+
+def _km_ensure_profile(vendor: Path) -> None:
+    """Ensure configs/profiles/logger-v1.json exists in the vendor tree.
+
+    Handoff prerequisite: the native package stages configs/profiles (rc2+).
+    Tolerate the profile riding in the js package instead — copy it over so
+    every adapter finds it at the same relative path.
+    """
+    profile = km_profile(str(vendor))
+    if profile.is_file():
+        return
+    js = vendor / "wrappers" / "js-lite"
+    for cand in (js / "configs" / "profiles" / "logger-v1.json",
+                 js / "profiles" / "logger-v1.json"):
+        if cand.is_file():
+            profile.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cand, profile)
+            return
+
+
+def cmd_kylinmask_pull(args) -> None:
+    print(f"==> [{APP_NAME_TITLE}] kylinmask-pull (binary package from KylinArtifacts)")
+    version = _km_requested_version(args)
+
+    meta_path = VENDOR_DIR / "meta.json"
+    # A cache hit requires an actually populated cache — a failed/aborted pull
+    # never writes meta.json nor swaps in a partial tree.
+    if not args.force and _vendor_populated():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            meta = None  # corrupt/unreadable meta.json — treat as no cache hit
+        if (isinstance(meta, dict)
+                and meta.get("host_platform") == _km_host_platform()
+                and version in (None, meta.get("version"))):
+            print(f"==> vendor cache hit: kylinmask {meta.get('version')} "
+                  f"({meta.get('host_platform')}) at {VENDOR_DIR}")
+            print("    (re-pull with --force, or pin a version via --version / KYLINMASK_VERSION)")
+            return
+
+    try:
+        tooling = kylinartifacts_tooling()
+    except (subprocess.CalledProcessError, OSError) as exc:
+        # Tooling unavailable (git clone/network failure, git not on PATH):
+        # never hard-crash — preserve any previous cache and let the dependent
+        # suites skip loudly (CI's `test --require ts,python` still fails the gate).
+        print(f"    !! KylinArtifacts tooling unavailable ({exc}) — previous vendor "
+              f"cache (if any) preserved")
+        return
+    with tempfile.TemporaryDirectory(prefix="kylinmask-pull-") as tmp:
+        tmp = Path(tmp)
+        # Stage into the tmp tree and swap into place only after the pull fully
+        # succeeded — an aborted/failed pull never destroys a previous good cache.
+        staging = tmp / "vendor"
+        staging.mkdir(parents=True)
+        assets: dict[str, dict[str, str]] = {}
+        resolved_version: str | None = None
+        for label in KM_ASSET_LABELS:
+            dl = tmp / label
+            try:
+                asset = _km_pull_asset(tooling, version, label, dl)
+            except (subprocess.CalledProcessError, RuntimeError):
+                print(f"    !! kylinmask asset '{label}' not pulled — the dependent "
+                      f"suite(s) will skip loudly (missing on the store for this "
+                      f"platform/version?)")
+                continue
+            try:
+                digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+                _km_extract(asset, label, staging)
+            except (OSError, EOFError, zipfile.BadZipFile, zipfile.LargeZipFile,
+                    tarfile.ReadError, RuntimeError, NotImplementedError,
+                    zlib.error) as exc:
+                # Corrupt/truncated archive or IO failure — treat the label as
+                # missing (skip loudly, never hard-crash the whole pull).
+                print(f"    !! kylinmask asset '{label}' unusable ({exc}) — skipped; "
+                      f"dependent suite(s) will skip loudly")
+                continue
+            assets[label] = {"sha256": digest, "file": asset.name}
+            resolved_version = _km_version_from_asset(asset, label) or resolved_version
+            print(f"    + {label:<10} {asset.name}")
+        _km_ensure_profile(staging)
+
+        # What actually landed decides which suites can run — surface it loudly.
+        missing = []
+        if km_native_lib(str(staging)) is None:
+            missing.append("native lib (lib/)")
+        if not km_js_lite_engine(str(staging)).is_file():
+            missing.append("js-lite engine (ts/jslite)")
+        if not km_profile(str(staging)).is_file():
+            missing.append("logger-v1 profile (redaction suites) — requires the "
+                           "KylinMask packaging handoff")
+        for m in missing:
+            print(f"    !! vendor cache is missing: {m}")
+
+        if not assets:
+            # Nothing landed (store outage / no asset for this platform/version):
+            # keep a previously good cache intact instead of swapping in an
+            # empty tree and writing a misleading meta.json.
+            print("    !! no kylinmask assets pulled — previous vendor cache (if any) preserved")
+            return
+        if km_native_lib(str(staging)) is None and not km_js_lite_engine(str(staging)).is_file():
+            # Landed but unusable: nothing for the native-backed suites nor the
+            # pure-JS ts/jslite suites — preserve a previously good cache.
+            print("    !! pulled assets contain no usable native lib or js-lite engine — "
+                  "previous vendor cache (if any) preserved")
+            return
+
+        if VENDOR_DIR.exists():
+            shutil.rmtree(VENDOR_DIR)
+        shutil.move(str(staging), str(VENDOR_DIR))
+
+        meta = {"version": resolved_version or version or "latest",
+                "host_platform": _km_host_platform(),
+                "assets": assets,
+                "pulled_at": datetime.datetime.now().isoformat(timespec="seconds")}
+        meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    print(f"==> kylinmask-pull complete: {VENDOR_DIR}")
+
+
+def _kylinmask_env(kdir: str) -> dict:
+    """Subprocess env so every suite/run resolves KylinMask from the vendor tree."""
+    env = os.environ.copy()
+    env["KYLINMASK_DIR"] = kdir
+    lib = km_native_lib(kdir)
+    if lib:
+        env["KYLINMASK_LIB"] = str(lib)
+        lib_dir = str(lib.parent)
+        # Runtime dlopen search paths (rust/dart FFI; python ctypes resolves
+        # explicitly, but keep the loader happy for transitive deps).
+        env["DYLD_LIBRARY_PATH"] = lib_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = lib_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+        env["PATH"] = lib_dir + os.pathsep + env.get("PATH", "")
+    # Go/cgo: the vendored go binding package compiles against the packaged
+    # include/ + lib/ (both under <kdir>/go).
+    if Path(kdir, "go", "go.mod").is_file():
+        env["CGO_CFLAGS"] = f"-I{Path(kdir) / 'go' / 'include'}"
+        env["CGO_LDFLAGS"] = f"-L{Path(kdir) / 'go' / 'lib'} -lkylinmask"
+    return env
 
 
 def resolve_version_from_manifests() -> str:
@@ -224,8 +500,13 @@ def cmd_lint(args) -> None:
 def _ts_suite_ready(kdir: str) -> bool:
     if not Path(kdir).is_dir():
         return False
+    if not km_profile(kdir).is_file():
+        print(f"    !! ts suite SKIPPED (logger-v1 profile missing from the KylinMask "
+              f"binary package at {km_profile(kdir)} — requires the KylinMask rc2+ republish)")
+        return False
     if not km_js_lite_engine(kdir).is_file():
-        print(f"    warning: KylinMask js-lite engine not found at {km_js_lite_engine(kdir)}")
+        print(f"    !! ts suite SKIPPED (js-lite engine not found at {km_js_lite_engine(kdir)} "
+              f"— pull the js-any binding package via `kylinmask-pull`)")
         return False
     return True
 
@@ -234,8 +515,16 @@ def _py_suite_ready(kdir: str) -> bool:
     if not Path(kdir).is_dir():
         return False
     if km_native_lib(kdir) is None:
-        print(f"    warning: KylinMask native lib not built at {Path(kdir) / KM_NATIVE_REL} "
-              f"— run `cargo build --release` in the KylinMask checkout")
+        print(f"    !! python suite SKIPPED (native lib not found at {km_lib_dir(kdir)} "
+              f"— provision the binary package (`python tools/build.py kylinmask-pull`)")
+        return False
+    if not km_profile(kdir).is_file():
+        print(f"    !! python suite SKIPPED (logger-v1 profile missing from the KylinMask "
+              f"binary package at {km_profile(kdir)} — requires the KylinMask rc2+ republish)")
+        return False
+    if not (Path(kdir) / "wrappers" / "python").is_dir():
+        print(f"    !! python suite SKIPPED (published ctypes binding missing under "
+              f"{Path(kdir) / 'wrappers' / 'python'} — pull the python-any package)")
         return False
     return True
 
@@ -243,11 +532,17 @@ def _py_suite_ready(kdir: str) -> bool:
 def _native_suite_ready(kdir: str, lang: str) -> bool:
     """Shared guard for runners that load the KylinMask native lib."""
     if not Path(kdir).is_dir():
-        print(f"    !! {lang} suite SKIPPED (KylinMask checkout not found at {kdir})")
+        print(f"    !! {lang} suite SKIPPED (KylinMask package not provisioned — run "
+              f"`python tools/build.py kylinmask-pull`)")
         return False
     if km_native_lib(kdir) is None:
-        print(f"    !! {lang} suite SKIPPED (KylinMask native lib not built at "
-              f"{Path(kdir) / KM_NATIVE_REL})")
+        print(f"    !! {lang} suite SKIPPED (KylinMask native lib not found at "
+              f"{km_lib_dir(kdir)})")
+        return False
+    if not km_profile(kdir).is_file():
+        print(f"    !! {lang} suite SKIPPED (logger-v1 profile missing from the KylinMask "
+              f"binary package at {km_profile(kdir)} — requires the KylinMask rc2+ republish; "
+              f"redaction conformance cannot run against rc1)")
         return False
     return True
 
@@ -265,37 +560,48 @@ def _run_ts(kdir: str, env) -> None:
     run([npm(), "test"], cwd=REPO_ROOT / TS_ADAPTER, env=env)
 
 
-def _py_ensure_deps() -> None:
-    """Make the Python adapter importable, installing its runtime deps if needed.
+def _py_venv() -> Path:
+    """Python interpreter of the repo-local conformance venv (.venv/).
 
-    The conformance suite imports the adapter straight out of
-    adapters/python/src (see test/runners/python/conftest.py), but the
-    adapter's runtime dependencies live only in pyproject.toml. On a fresh
-    checkout — a CI runner or a new laptop — `pytest` therefore dies at
-    collection time with ModuleNotFoundError before a single case runs. Install
-    the adapter in editable mode first so its declared deps are present.
+    System Pythons are increasingly PEP 668 externally-managed (Homebrew,
+    Debian/Ubuntu): `pip install` into them is refused. A gitignored venv
+    (node_modules analogy, see .gitignore) keeps the gate self-contained on
+    laptops and CI alike. Created once and reused across gate runs.
+    """
+    root = REPO_ROOT / ".venv"
+    pybin = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not pybin.exists():
+        print("    info: creating Python conformance venv (.venv/)")
+        run([py(), "-m", "venv", str(root)])
+    return pybin
+
+
+def _py_ensure_deps(pybin: Path) -> None:
+    """Make the adapter importable and pytest available inside the conformance
+    venv. The suite imports the adapter straight out of
+    adapters/python/src (see test/runners/python/conftest.py), but loguru lives
+    only in pyproject.toml and the runner itself needs pytest. Probe both and
+    install into the venv when missing.
     """
     probe_env = os.environ.copy()
     src = str(REPO_ROOT / PY_ADAPTER / "src")
     probe_env["PYTHONPATH"] = src + os.pathsep + probe_env.get("PYTHONPATH", "")
-    probe = subprocess.run([py(), "-c", "import kylinlogger"],
+    probe = subprocess.run([str(pybin), "-c", "import kylinlogger, pytest"],
                            cwd=str(REPO_ROOT), env=probe_env,
                            capture_output=True)
-    if probe.returncode == 0:
-        return
-    print("    info: Python adapter deps missing — `pip install -e adapters/python`")
-    run([py(), "-m", "pip", "install", "--quiet", "-e", "."],
-        cwd=REPO_ROOT / PY_ADAPTER)
+    if probe.returncode != 0:
+        print("    info: installing Python adapter (editable) + pytest into .venv")
+        run([str(pybin), "-m", "pip", "install", "--quiet", "-e", ".", "pytest"],
+            cwd=REPO_ROOT / PY_ADAPTER)
 
 
 def _run_python(kdir: str, env) -> None:
     if not _py_suite_ready(kdir):
         return
-    if km_native_lib(kdir):
-        env["KYLINMASK_LIB"] = str(km_native_lib(kdir))
     print("==> Python adapter: conformance (pytest)")
-    _py_ensure_deps()
-    run([py(), "-m", "pytest", PY_TESTS, "-q"], env=env)
+    pybin = _py_venv()
+    _py_ensure_deps(pybin)
+    run([str(pybin), "-m", "pytest", PY_TESTS, "-q"], env=env)
 
 
 def _run_rust(kdir: str, env) -> None:
@@ -310,9 +616,10 @@ def _run_rust(kdir: str, env) -> None:
 
 
 def _go_suite_ready(kdir: str) -> bool:
-    """Go needs KylinMask's cgo wrapper, which must itself compile first.
+    """Go needs the vendored KylinMask Go binding (cgo module from the published
+    `go-<plat>` package), which must itself compile first.
 
-    The wrapper is upstream (KylinMask is a one-way dependency). If it does not
+    The binding is upstream (KylinMask is a one-way dependency). If it does not
     build, that is not a KylinLogger defect — skip the suite loudly instead of
     failing the KylinLogger quality gate on someone else's broken code.
     """
@@ -321,17 +628,16 @@ def _go_suite_ready(kdir: str) -> bool:
     if not shutil.which("go"):
         print("    !! go suite SKIPPED (go not found on PATH)")
         return False
-    wrapper = Path(kdir) / "wrappers" / "go"
+    wrapper = Path(kdir) / "go"
     if not (wrapper / "go.mod").is_file():
-        print(f"    !! go suite SKIPPED (KylinMask Go wrapper not found at {wrapper})")
+        print(f"    !! go suite SKIPPED (vendored KylinMask Go binding not found at "
+              f"{wrapper} — pull the go-<platform> package via `kylinmask-pull`)")
         return False
-    probe_env = os.environ.copy()
-    probe_env["CGO_CFLAGS"] = f"-I{Path(kdir) / 'core' / 'include'}"
-    probe_env["CGO_LDFLAGS"] = f"-L{Path(kdir) / KM_NATIVE_REL} -lkylinmask"
+    probe_env = _kylinmask_env(kdir)
     probe = subprocess.run(["go", "build", "./..."], cwd=str(wrapper),
                            env=probe_env, capture_output=True)
     if probe.returncode != 0:
-        print("    !! go suite SKIPPED (KylinMask Go wrapper does not compile — "
+        print("    !! go suite SKIPPED (KylinMask Go binding does not compile — "
               "upstream dependency defect, not a KylinLogger failure)")
         for line in probe.stderr.decode("utf-8", "replace").strip().splitlines()[:4]:
             print(f"       {line}")
@@ -343,10 +649,8 @@ def _run_go(kdir: str, env) -> None:
     if not _go_suite_ready(kdir):
         return
     print("==> Go adapter: conformance (go run)")
-    # cgo: the KylinMask wrapper #includes kylinmask.h and links the built
-    # native lib, so both search paths must be exported.
-    env["CGO_CFLAGS"] = f"-I{Path(kdir) / 'core' / 'include'}"
-    env["CGO_LDFLAGS"] = f"-L{Path(kdir) / KM_NATIVE_REL} -lkylinmask"
+    # cgo: the vendored KylinMask binding #includes kylinmask.h and links the
+    # packaged native lib — CGO_CFLAGS/CGO_LDFLAGS come from _kylinmask_env.
     # The runner is its own Go module (test/runners/go/go.mod). `go run` must
     # execute *inside* it — from the repo root Go errors with "cannot find main
     # module" because the repo root itself has no go.mod.
@@ -355,9 +659,18 @@ def _run_go(kdir: str, env) -> None:
 
 def _run_jslite(kdir: str, env) -> None:
     # js-lite loads KylinMask's pure-JS engine (no native lib build needed),
-    # so only the checkout matters — same guard as the TS suite.
+    # so only the vendored engine + profile matter — same guard as the TS suite.
     if not Path(kdir).is_dir():
-        print(f"    !! jslite suite SKIPPED (KylinMask checkout not found at {kdir})")
+        print(f"    !! jslite suite SKIPPED (KylinMask package not provisioned — run "
+              f"`python tools/build.py kylinmask-pull`)")
+        return
+    if not km_js_lite_engine(kdir).is_file():
+        print(f"    !! jslite suite SKIPPED (js-lite engine not found at "
+              f"{km_js_lite_engine(kdir)} — pull the js-any package via `kylinmask-pull`)")
+        return
+    if not km_profile(kdir).is_file():
+        print(f"    !! jslite suite SKIPPED (logger-v1 profile missing from the KylinMask "
+              f"binary package at {km_profile(kdir)} — requires the KylinMask rc2+ republish)")
         return
     if not shutil.which("node"):
         print("    !! jslite suite SKIPPED (node not found on PATH)")
@@ -368,6 +681,10 @@ def _run_jslite(kdir: str, env) -> None:
 
 def _run_dart(kdir: str, env) -> None:
     if not _native_suite_ready(kdir, "dart"):
+        return
+    if not (Path(kdir) / "dart" / "pubspec.yaml").is_file():
+        print(f"    !! dart suite SKIPPED (published dart package missing at "
+              f"{Path(kdir) / 'dart'} — pull the dart-any package via `kylinmask-pull`)")
         return
     if not shutil.which("dart"):
         print("    !! dart suite SKIPPED (dart not found on PATH)")
@@ -386,7 +703,29 @@ def _run_swift(kdir: str, env) -> None:
         print("    !! swift suite SKIPPED (swift not found on PATH — macOS/Linux only)")
         return
     print("==> Swift adapter: conformance (swift run)")
-    run(["swift", "run"], cwd=REPO_ROOT / "test/runners/swift", env=env)
+    # The runner links the adapter via .deps/kylinlogger, a local relative
+    # symlink (node_modules analogy): the leaf name gives the SPM path package
+    # an identity distinct from the runner's own dir ("swift").
+    runner = REPO_ROOT / "test" / "runners" / "swift"
+    deps = runner / ".deps"
+    link = deps / "kylinlogger"
+    try:
+        deps.mkdir(exist_ok=True)
+        target = "../../../../adapters/swift"
+        if link.is_symlink() or link.exists():
+            if not link.is_symlink() or os.readlink(link) != target:
+                if link.is_symlink() or link.is_file():
+                    link.unlink()
+                else:
+                    shutil.rmtree(link)
+                os.symlink(target, link)
+        else:
+            os.symlink(target, link)
+    except OSError as exc:
+        print(f"    !! swift suite SKIPPED (cannot materialize adapter symlink "
+              f"{link}: {exc})")
+        return
+    run(["swift", "run"], cwd=runner, env=env)
 
 
 def _run_cpp(kdir: str, env) -> None:
@@ -415,6 +754,10 @@ def _run_java(kdir: str, env) -> None:
         # The Java runner currently ships a Windows build.bat only.
         print("    !! java suite SKIPPED (runner build.bat is Windows-only)")
         return
+    if not (Path(kdir) / "java").is_dir():
+        print(f"    !! java suite SKIPPED (published java-any package missing at "
+              f"{Path(kdir) / 'java'} — not yet in KylinArtifacts; awaiting KylinMask republish)")
+        return
     if not (shutil.which("javac") and shutil.which("java")):
         print("    !! java suite SKIPPED (javac/java not found on PATH)")
         return
@@ -440,8 +783,7 @@ def _run_kotlin(kdir: str, env) -> None:
 def cmd_test(args) -> None:
     print(f"==> [{APP_NAME_TITLE}] test")
     kdir = kylinmask_dir()
-    env = os.environ.copy()
-    env.setdefault("KYLINMASK_DIR", kdir)
+    env = _kylinmask_env(kdir)
 
     langs = ("ts", "python", "rust", "go", "jslite", "dart", "swift", "cpp",
              "java", "kotlin")
@@ -477,14 +819,17 @@ def cmd_test(args) -> None:
 # =====================================================================
 # package — build both adapters' packages (ci.yml build-test-package / release.yml build-*)
 # =====================================================================
-def _python_build_module() -> None:
-    """Ensure the `build` frontend is importable (auto-install when missing)."""
-    try:
-        import build  # noqa: F401
-        return
-    except ImportError:
-        print("    info: Python `build` module missing — installing it now")
-        run([py(), "-m", "pip", "install", "--quiet", "build"], check=False)
+def _python_build_module(pybin: Path) -> None:
+    """Ensure the `build` frontend is importable in the conformance venv.
+
+    System Pythons may be PEP 668 externally-managed (Homebrew/Debian), so
+    packaging reuses the gitignored .venv the test gate already provisions
+    rather than pip-installing into the system interpreter.
+    """
+    probe = subprocess.run([str(pybin), "-c", "import build"], capture_output=True)
+    if probe.returncode != 0:
+        print("    info: installing Python `build` frontend into .venv")
+        run([str(pybin), "-m", "pip", "install", "--quiet", "build"])
 
 
 def cmd_package(args) -> None:
@@ -498,10 +843,11 @@ def cmd_package(args) -> None:
     run([npm(), "run", NPM_SCRIPT], cwd=REPO_ROOT / TS_ADAPTER)
 
     print("==> Python adapter: python -m build -> dist/packages/*.whl + *.tar.gz")
-    _python_build_module()
+    pybin = _py_venv()
+    _python_build_module(pybin)
     # --outdir accepts an absolute path; do NOT make it relative to the adapter
     # dir (dist/packages lives at the repo root, not under adapters/python).
-    run([py(), "-m", "build", "--outdir", str(out)],
+    run([str(pybin), "-m", "build", "--outdir", str(out)],
         cwd=REPO_ROOT / PY_ADAPTER)
 
     files = sorted(p for p in out.glob("kylinlogger-*") if p.is_file())
@@ -593,8 +939,7 @@ def cmd_e2e(args) -> None:
             f"error: no packages in {PACKAGES_DIR}/ — run `python tools/build.py package` first."
         )
     kdir = kylinmask_dir()
-    env = os.environ.copy()
-    env.setdefault("KYLINMASK_DIR", kdir)
+    env = _kylinmask_env(kdir)
 
     if tgz:
         if _ts_suite_ready(kdir):
@@ -608,7 +953,7 @@ def cmd_e2e(args) -> None:
                 print("==> TS: run smoke against installed tarball")
                 run([node(), "smoke.mjs"], cwd=tmp, env=env)
         else:
-            print("    !! TS e2e SKIPPED (KylinMask js-lite engine unavailable)")
+            print("    !! TS e2e SKIPPED (KylinMask js-lite engine or profile unavailable — see warning above)")
     else:
         print("    !! TS e2e SKIPPED (no *.tgz package built)")
 
@@ -626,7 +971,7 @@ def cmd_e2e(args) -> None:
                 print("==> Python: run smoke against installed wheel")
                 run([pybin, "smoke.py"], cwd=tmp, env=env)
         else:
-            print("    !! Python e2e SKIPPED (KylinMask native lib unavailable)")
+            print("    !! Python e2e SKIPPED (KylinMask python/native package or profile unavailable — see warning above)")
     else:
         print("    !! Python e2e SKIPPED (no *.whl package built)")
 
@@ -716,6 +1061,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list", action="store_true", help="show the matrix and exit")
     sub = p.add_subparsers(dest="cmd")
 
+    c = sub.add_parser("kylinmask-pull",
+                       help="pull the KylinMask binary package into vendor/kylinmask/")
+    c.add_argument("--version", default=None,
+                   help="pin a version, e.g. v0.1.0-rc2 (default: latest, or "
+                        "$KYLINMASK_VERSION)")
+    c.add_argument("--force", action="store_true",
+                   help="re-pull even when the vendor cache already matches")
+    c.set_defaults(fn=cmd_kylinmask_pull)
+
     c = sub.add_parser("check-version", help="version gate: tag must match both adapter manifests")
     c.add_argument("--tag", required=True, help="release/pre-release tag, e.g. v0.1.0 or v0.1.0-rc1")
     c.set_defaults(fn=cmd_check_version)
@@ -750,7 +1104,8 @@ def print_matrix() -> None:
     for lang, adapter, runner in RUNNERS:
         print(f"  - {lang:<7} {adapter}  (runner: {runner})")
     print("Distribution: KylinArtifacts (product kylinlogger; tarball platform 'any', wheel 'py3-none')")
-    print("Dependency:   KylinMask SDK (KYLINMASK_DIR) — one-way, never the reverse")
+    print("Dependency:   KylinMask BINARY package (product kylinmask) — one-way, never the reverse.")
+    print("              Provision via `python tools/build.py kylinmask-pull` -> vendor/kylinmask/")
     print("CI parity:    ci.yml / release.yml call this script (one subcommand per job)")
 
 

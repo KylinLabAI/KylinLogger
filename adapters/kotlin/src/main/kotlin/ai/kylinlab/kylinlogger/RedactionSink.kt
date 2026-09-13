@@ -1,15 +1,16 @@
 // redaction-sink — delegates masking of the final envelope to KylinMask
 // `logger-v1` (ACR-5, tech_design §4.1/§5.4/§6.4). No local deny-list and no
 // raw fallback exist here: the profile (incl. key_denylist) is read from the
-// KylinMask checkout (`KYLINMASK_DIR`), and the engine is KylinMask's own
-// Kotlin facade `ai.kylinlab.kylinmask.MaskEngine` (one-way dependency
-// KylinLogger -> KylinMask; never the reverse).
+// KylinMask binary package (`KYLINMASK_DIR` — the vendored package pulled
+// from KylinArtifacts, or a dev override), and the engine is KylinMask's C-FFI
+// core reached through a facade `ai.kylinlab.kylinmask.MaskEngine` supplied on
+// the runtime classpath by the host app / conformance runner (one-way
+// dependency KylinLogger -> KylinMask; never the reverse).
 //
 // The engine is an OPTIONAL runtime dependency, resolved reflectively so this
-// module keeps zero compile-time deps beyond kotlin-stdlib (hosts put the
-// KylinMask wrapper on the runtime classpath). Fail-closed: on any
-// engine/parse error the caller writes a safe `***` placeholder — never the
-// raw envelope.
+// module keeps zero compile-time deps beyond kotlin-stdlib. Fail-closed: on
+// any engine/parse error the caller writes a safe `***` placeholder — never
+// the raw envelope.
 
 package ai.kylinlab.kylinlogger
 

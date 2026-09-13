@@ -62,12 +62,10 @@ public final class Destinations {
         if cfg.containerMode {
             dests = ["console"]
         } else {
-            dests = cfg.dest.split(separator: ",")
+            let parsed = cfg.dest.split(separator: ",")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
-            if dests.isEmpty {
-                dests = ["file"]
-            }
+            dests = parsed.isEmpty ? ["file"] : parsed
         }
         self.service = cfg.service
         self.logDirPath = logDirPath

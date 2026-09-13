@@ -16,7 +16,7 @@ require (
 
 replace ai.kylinlab/kylinlogger => ../../../adapters/go/kylinlogger
 
-// One-way dependency (KylinLogger -> KylinMask): same wrapper module and
-// layout as the adapter (see adapters/go/kylinlogger/go.mod for the
-// `wrappers/go/go.mod` prerequisite).
-replace ai.kylinlab/kylinmask => ../../../../../KylinMask/KylinMask/wrappers/go
+// One-way dependency (KylinLogger -> KylinMask): the published Go binding
+// module from the vendor cache (same module as the adapter consumes — see
+// adapters/go/kylinlogger/go.mod). Provision via `tools/build.py kylinmask-pull`.
+replace ai.kylinlab/kylinmask => ../../../vendor/kylinmask/go

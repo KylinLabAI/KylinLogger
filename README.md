@@ -71,6 +71,7 @@ logger.info("component", "user updated", {"user_id": 42})
 
 - `adapters/` — per-language adapters (ts, python, rust, jslite, dart, swift, cpp, java, go, kotlin), each a standalone package
 - `test/` — centralized conformance suite (canonical fixtures + per-language runners)
+- `vendor/kylinmask/` — gitignored cache of the published KylinMask **binary packages** from KylinArtifacts (provisioned by `tools/build.py kylinmask-pull`; node_modules analogy — never source, never committed)
 - `docs/` — engineering docs via symlinks into `kylin_app` (see `docs/references.md`)
 - `dist/` — centralized distribution root (packages / build / out; gitignored)
 - `examples/` — integration demos per adapter
@@ -87,6 +88,11 @@ Environment-driven, all keys optional:
 | `KYLIN_LOG_DIR` | unified per-OS path | log directory override |
 | `KYLIN_TEST_MODE` | unset | redirect all writes to temp |
 
+KylinMask dependency (set automatically by the conformance tooling):
+`KYLINMASK_DIR` (binary package root; defaults to the gitignored
+`vendor/kylinmask/` cache), `KYLINMASK_LIB` (explicit native lib path),
+`KYLINMASK_PROFILE` (alternate `logger-v1.json`).
+
 ## Development
 
 ```bash
@@ -97,9 +103,12 @@ cd adapters/ts && npm install && npm run build && npm test
 cd adapters/python && pip install -e . && pytest
 
 # Conformance suite — ALL adapters against the SAME shared fixtures
-# (test/fixtures/conformance.json). Suites whose toolchain is absent are
-# skipped with a warning; KylinMask is provisioned via KYLINMASK_DIR.
-python tools/build.py test
+# (test/fixtures/conformance.json). First provision the one-way dependency as
+# published BINARY packages from KylinArtifacts (gitignored vendor cache,
+# sha256-verified — never a KylinMask source checkout):
+python tools/build.py kylinmask-pull
+python tools/build.py test                 # suites missing a package/profile/toolchain SKIP with a loud !! warning
+python tools/build.py test --require ts,python   # CI gate: ts+python must PASS (red pre-rc2 until KylinMask ships logger-v1.json in-package)
 
 ## Contributing
 

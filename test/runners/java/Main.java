@@ -39,7 +39,10 @@ public class Main {
         "timestamp", "level", "service", "trace_id", "span_id",
         "device_id", "logger", "message", "fields",
     };
-    static final String DEFAULT_KM_DIR = "C:/Users/kylin/dev/Workspace/KylinMask/KylinMask";
+    // KylinMask binary package root for direct invocations: the gitignored
+    // vendor cache relative to the runner CWD (test/runners/java: up 3 to repo
+    // root). Env KYLINMASK_DIR (exported by tools/build.py) always wins.
+    static final String DEFAULT_KM_DIR = "../../../vendor/kylinmask";
 
     // ------------------------------------------------------------------
     // Fixtures + tiny helpers
@@ -363,7 +366,8 @@ public class Main {
         if (jna == null || jna.isEmpty()) {
             String km = Env.get("KYLINMASK_DIR");
             if (km != null && !km.isEmpty()) {
-                jna = Path.of(km, "target", "release").toString();
+                // Binary package layout: the cdylib ships in <root>/lib.
+                jna = Path.of(km, "lib").toString();
             }
         }
         if (jna != null && !jna.isEmpty()) {

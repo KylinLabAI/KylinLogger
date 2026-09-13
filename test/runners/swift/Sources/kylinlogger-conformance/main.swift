@@ -20,7 +20,14 @@ let ENVELOPE_FIELDS = [
     "timestamp", "level", "service", "trace_id", "span_id",
     "device_id", "logger", "message", "fields",
 ]
-let DEFAULT_KM_DIR = "C:/Users/kylin/dev/Workspace/KylinMask/KylinMask"
+// defaultKMDir: the gitignored vendor cache (<repoRoot>/vendor/kylinmask),
+// resolved relative to this source file. Env KYLINMASK_DIR (exported by
+// tools/build.py) always wins; this only covers a direct `swift run`.
+let DEFAULT_KM_DIR: String = {
+    var url = URL(fileURLWithPath: #filePath)
+    for _ in 0..<6 { url.deleteLastPathComponent() } // -> repo root
+    return url.appendingPathComponent("vendor/kylinmask").path
+}()
 
 // ---------------------------------------------------------------------------
 // Live environment access (getenv/setenv — ProcessInfo may snapshot env, and
@@ -41,12 +48,13 @@ func setEnv(_ name: String, _ value: String?) {
 }
 
 func currentEnvironment() -> [String: String] {
-    var dict: [String: String] = [:]
     #if canImport(Darwin)
-    guard let env = _NSGetEnviron() else { return dict }
+    // Darwin re-reads the live C environ on every access (and thus sees our
+    // own setenv/unsetenv before each posix_spawn) — no manual environ walk.
+    return ProcessInfo.processInfo.environment
     #else
+    var dict: [String: String] = [:]
     guard let env = environ else { return dict }
-    #endif
     var i = 0
     while let entry = env[i] {
         let s = String(cString: entry)
@@ -56,6 +64,7 @@ func currentEnvironment() -> [String: String] {
         i += 1
     }
     return dict
+    #endif
 }
 
 // ---------------------------------------------------------------------------
@@ -70,7 +79,6 @@ func fixturesURL() -> URL {
         .deletingLastPathComponent() // .../test/runners/swift
         .deletingLastPathComponent() // .../test/runners
         .deletingLastPathComponent() // .../test
-        .deletingLastPathComponent() // <repo root>
         .appendingPathComponent("fixtures")
         .appendingPathComponent("conformance.json")
 }
@@ -420,7 +428,7 @@ func runSuite() -> Int32 {
     check("E2E-LVL-2 [full]") {
         let c = fixtureCase(f, "level-gate", 1)
         let ws = workspace()
-        let logger = makeLogger(InitOptions(service: SERVICE, dest: "file", logDir: ws, testMode: false, level: "warn"))
+        let logger = makeLogger(InitOptions(service: SERVICE, level: "warn", dest: "file", logDir: ws, testMode: false))
         let calls = c["calls"] as! [[String: Any]]
         logger.debug(calls[0]["component"] as! String, calls[0]["message"] as! String, nil)
         logger.flush()

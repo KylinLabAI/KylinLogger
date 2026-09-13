@@ -5,6 +5,12 @@
 //
 // Run (on macOS/Linux with a Swift toolchain):
 //   swift run          # inside test/runners/swift
+//
+// The adapter is linked through `.deps/kylinlogger`, a gitignored relative
+// symlink materialized by `tools/build.py` (-> ../../../../adapters/swift). The
+// leaf gives the path package a non-colliding identity ("kylinlogger" vs the
+// runner's own dir-derived identity "swift"); a direct ../../../adapters/swift
+// reference would make BOTH packages identity "swift" and fail resolution.
 import PackageDescription
 
 let package = Package(
@@ -13,7 +19,7 @@ let package = Package(
         .macOS(.v12),
     ],
     dependencies: [
-        .package(path: "../../../adapters/swift"),
+        .package(path: ".deps/kylinlogger"),
     ],
     targets: [
         .executableTarget(

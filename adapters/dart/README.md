@@ -26,6 +26,11 @@ bootstrap call changes.
 
 Dart SDK `>=3.0.0 <4.0.0`.
 
+The KylinMask Dart binding is consumed binary-only as the published
+`dart-any` package in the gitignored `vendor/kylinmask/dart/` cache
+(provisioned with `python tools/build.py kylinmask-pull` from the repo root;
+path dependency in `pubspec.yaml`) — not as a KylinMask source checkout.
+
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
