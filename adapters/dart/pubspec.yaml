@@ -1,4 +1,5 @@
 name: kylinlogger
+publish_to: none
 description: >-
   KylinLogger — brand-agnostic logging SDK (Dart adapter). Wraps a bounded
   async queue, assembles the 9-field JSON envelope, delegates sink redaction

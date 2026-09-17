@@ -3,19 +3,20 @@
 # Trigger: v* tags ONLY, excluding pre-releases (e.g. v0.1.0). Pre-release
 # tags vX.Y.Z-rcN NEVER land here — they run ci.yml as internal test builds.
 #
-# Distribution policy (KylinArtifacts — per project_form: sdk and the
-# recorded kylinlogger release contract):
-#   KylinLogger is NOT published to any language registry (npm/PyPI). The
-#   language packages go to KylinArtifacts, the Kylin-internal artifact store:
-#     product kylinlogger; npm tarball -> platform `any`; wheel -> platform
-#     `py3-none` (wheel filenames are kept canonical for pip).
-#   The SOURCE repo gets NO release — it holds source + docs + workflows only.
-#   There is no external <AppName>-SDK release repo and no Gitee binary
-#   mirror for this SDK (B.3b: no github-release/gitee-release channel), so
+# Distribution policy (KylinArtifacts — project_form: sdk, kylinlogger contract):
+#   KylinLogger is NOT published to any language registry (npm/PyPI). The ten
+#   language adapters go to KylinArtifacts. product kylinlogger; npm tarballs ->
+#   platform `any`, wheels -> platform `any` (canonical names, pip re-derives tags),
+#   source tarballs/jars keep the contract asset name kylinlogger-<ver>-<lang>-any.*.
+#   The SOURCE repo gets NO release; there is no external <AppName>-SDK release repo
+#   and no Gitee binary mirror (B.3b: no github-release/gitee-release channel), so
 #   the `mirror-gitee` job is OMITTED entirely.
 #
-# Local-script-first (Rule 0): every job calls the shared engine
-# `python3 tools/build.py <subcommand>` — no inline build logic.
+# Single build entry point (ScriptContract §0): every build/publish step calls
+# `scripts/build.py`. The tag == every-adapter-version gate is enforced inside the
+# script (build/publish with --strict) — there is deliberately NO separate
+# check-version job here. SwiftPM requires macOS, so Swift is built on a macOS
+# runner while the other nine adapters build on ubuntu in one job.
 
 name: Release
 
@@ -32,6 +33,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SCRIPT: scripts/build.py   # in-repo contract entry point (local + CI single entry)
+
 jobs:
   # ─── Guard: workflow_dispatch without a tag ───────────────────────────────
   no-tag-info:
@@ -43,24 +47,14 @@ jobs:
           echo "::warning::Triggered without a tag (ref: ${{ github.ref_name }}) — build/publish skipped."
           echo ""
           echo "To cut a release:"
-          echo "  1. Bump version in BOTH adapters/ts/package.json AND adapters/python/pyproject.toml."
+          echo "  1. Bump version in EVERY adapter manifest + the shared root VERSION file."
           echo "  2. git tag -a v1.2.0 -m 'Release notes here'"
           echo "  3. git push origin v1.2.0"
 
-  # ─── Version gate ─────────────────────────────────────────────────────────
-  verify-version:
+  # ─── Build the nine non-Swift adapters on ubuntu (one `any` platform) ──────
+  build-unix:
+    name: Build adapters (unix)
     if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Tag version must match adapter manifests
-        run: python3 tools/build.py check-version --tag "${{ github.ref_name }}"
-
-  # ─── Build the TS/Node package ────────────────────────────────────────────
-  build-ts:
-    name: Build TS package
-    if: github.ref_type == 'tag'
-    needs: verify-version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,73 +63,97 @@ jobs:
           node-version: '20'
           cache: npm
           cache-dependency-path: adapters/ts/package-lock.json
-      - name: Build TS package (release-shaped)
-        run: python3 tools/build.py package
-      - name: Debug list artifacts
-        run: ls -l dist/packages/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kylinlogger-ts
-          path: dist/packages/kylinlogger-*.tgz
-          retention-days: 1
-          if-no-files-found: error
-
-  # ─── Build the Python package ─────────────────────────────────────────────
-  build-python:
-    name: Build Python package
-    if: github.ref_type == 'tag'
-    needs: verify-version
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Build Python package (release-shaped)
-        run: python3 tools/build.py package
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Install toolchains (cmake for cpp, Gradle for kotlin)
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y cmake
+          curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-8.10.1-bin.zip"
+          unzip -o /tmp/gradle.zip -d "$RUNNER_TEMP/gradle"
+          echo "$RUNNER_TEMP/gradle/gradle-8.10.1/bin" >> "$GITHUB_PATH"
+      - name: Provision KylinMask binary package (one-way dependency)
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 tools/build.py kylinmask-pull
+      - name: Build + package (unix adapters, release-shaped, --strict)
+        # Explicit lang list excludes Swift (macOS-only); the tag gate runs inside
+        # the script. cmake is added to PATH above; Gradle too.
+        run: |
+          python3 "$SCRIPT" build --lang node,python,jslite,go,rust,dart,cpp,kotlin,java --platform any --version "${{ github.ref_name }}" --strict
+          python3 "$SCRIPT" package --lang node,python,jslite,go,rust,dart,cpp,kotlin,java --platform any --version "${{ github.ref_name }}" --strict
       - name: Debug list artifacts
-        run: ls -l dist/packages/
+        run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinlogger-python
-          path: |
-            dist/packages/kylinlogger-*.whl
-            dist/packages/kylinlogger-*.tar.gz
+          name: kylinlogger-unix
+          path: build/dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  # ─── Build the Swift adapter on macOS (SwiftPM needs macOS) ───────────────
+  build-swift:
+    name: Build Swift adapter
+    if: github.ref_type == 'tag'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build + package Swift (release-shaped, --strict)
+        run: |
+          python3 "$SCRIPT" build --lang swift --platform any --version "${{ github.ref_name }}" --strict
+          python3 "$SCRIPT" package --lang swift --platform any --version "${{ github.ref_name }}" --strict
+      - name: Debug list artifacts
+        run: ls -l build/dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-swift
+          path: build/dist/kylinlogger-*-swift-any.*
           retention-days: 1
           if-no-files-found: error
 
   # ─── Destination: KylinArtifacts (internal) ───────────────────────────────
-  # Both adapters build to the SAME dist/packages/ dir, so the package job
-  # runs once; build-ts/build-python upload distinct globs and the publish
-  # job merges them. Republishing a v* tag is idempotent (the publisher
-  # replaces the product+version+platform slot).
+  # Both jobs write contract-named assets into build/dist/; the publish job
+  # merges them and publishes all ten. Republishing a v* tag is idempotent
+  # (the publisher replaces the product+version+platform slot).
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
     if: github.ref_type == 'tag'
-    needs: [build-ts, build-python]
+    needs: [build-unix, build-swift]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        run: |
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KYLINARTIFACTS_DIR"
+        env:
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+          KYLINARTIFACTS_DIR: ${{ runner.temp }}/KylinArtifacts
       - uses: actions/download-artifact@v4
         with:
           pattern: kylinlogger-*
           merge-multiple: true
-          path: dist/packages/
+          path: build/dist/
       - name: Debug list artifacts
-        run: ls -l dist/packages/
+        run: ls -l build/dist/
       - name: Publish to KylinArtifacts (official channel)
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Forward the FULL v-prefixed tag (v0.1.0) — <version> stays
-          # byte-identical to the tag; NO v-stripping in the publish path.
-          python3 tools/build.py publish \
-            --version "${GITHUB_REF_NAME}" \
-            --notes "KylinLogger ${GITHUB_REF_NAME} (TS + Python adapters)"
+        env:
+          KYLINARTIFACTS_DIR: ${{ runner.temp }}/KylinArtifacts
+        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict

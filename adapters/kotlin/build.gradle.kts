@@ -10,6 +10,10 @@ plugins {
     kotlin("jvm") version "1.9.24"
 }
 
+// SDK version (shared across all KylinLogger adapters; must match tag core, e.g.
+// v0.1.0-rc1 -> 0.1.0). Parsed by scripts/build.py's version gate.
+version = "0.1.0"
+
 repositories {
     mavenCentral()
 }
@@ -19,7 +23,7 @@ dependencies {
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
 }
 
 java {

@@ -13,7 +13,7 @@
   },
   "files": ["dist"],
   "scripts": {
-    "build": "tsc -p tsconfig.json && npm pack --pack-destination ../../dist/packages",
+    "build": "tsc -p tsconfig.json",
     "test": "node --test ../../test/runners/ts/*.test.mjs"
   },
   "engines": {
