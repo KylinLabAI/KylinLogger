@@ -93,10 +93,10 @@ public final class KylinLogger implements AutoCloseable {
                 candidates.add(Path.of(dir, n));
             }
         }
-        for (String n : names) {
-            candidates.add(Path.of("core", "target", "release", n));
-            candidates.add(Path.of("core", "target", "debug", n));
-        }
+        // No in-tree fallback path: the repo has a single artifact root
+        // (build/<platform>/<config>/lib) whose name depends on the host, so the
+        // library is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR — both
+        // exported by `scripts/build.py build` and `scripts/build.py test`.
         for (Path p : candidates) {
             if (Files.isRegularFile(p)) {
                 return SymbolLookup.libraryLookup(p, LIB_ARENA);
@@ -110,7 +110,7 @@ public final class KylinLogger implements AutoCloseable {
             }
         }
         throw new KylinLoggerException("KylinLogger core library not found. Set KYLINLOGGER_LIB / "
-                + "KYLINLOGGER_DIR or build it with: cargo build --release --manifest-path core/Cargo.toml. "
+                + "KYLINLOGGER_DIR or build it with: python scripts/build.py build --lang rust --strict. "
                 + "Tried: " + candidates);
     }
 

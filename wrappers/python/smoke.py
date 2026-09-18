@@ -2,7 +2,7 @@
 """Python wrapper smoke — thin wrapper over the core C ABI.
 
 The assertions are driven by the SHARED cross-language conformance fixture
-(`test/fixtures/conformance.json`), injected by `scripts/build-script test` as
+(`test/fixtures/conformance.json`), injected by `scripts/build.py test` as
 `KYLIN_CONF_*` env vars, so every language validates the same contract.
 
 Runs without pytest:  python wrappers/python/smoke.py

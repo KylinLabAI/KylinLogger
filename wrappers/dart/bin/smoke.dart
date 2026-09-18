@@ -1,6 +1,6 @@
 // Dart wrapper smoke — thin glue over the core. Assertions are driven by the
-// shared conformance fixture (KYLIN_CONF_*, injected by scripts/build-script).
-// Run: dart run wrappers/dart/bin/smoke.dart   (after: dart pub get && cargo build --release)
+// shared conformance fixture (KYLIN_CONF_*, injected by `scripts/build.py test`).
+// Run: python scripts/build.py test --lang dart --strict
 import 'dart:convert';
 import 'dart:io';
 

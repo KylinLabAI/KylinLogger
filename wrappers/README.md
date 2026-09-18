@@ -27,18 +27,21 @@ management. All behavior lives in [`../core`](../core) and is reached through
 - A wrapper's public API follows its language's conventions, but semantics are
   **exactly** the core's — no wrapper-private features (§4 rule 3).
 - The core binary is **not embedded**; it is loaded at runtime by
-  "product+version+platform" (env: `KYLINLOGGER_LIB` / `KYLINLOGGER_DIR`, else
-  the repo build tree, else the OS loader path) — §4 rule 2.
+  "product+version+platform": `KYLINLOGGER_LIB` (the library FILE) →
+  `KYLINLOGGER_DIR[/lib]` → the OS loader path. There is deliberately **no**
+  in-tree fallback, because the single artifact root `build/` is host-dependent;
+  `scripts/build.py` prints both after `build` and exports both for every `test`
+  smoke — §4 rule 2.
 - The wrapper never re-implements redaction, envelope, levels, trace, device id,
   destinations, or rotation.
 
 ## Testing
 
 Each verified wrapper ships a smoke test that exercises the **real** core binary;
-run them all through the single engine:
+run them all through the single entry point:
 
 ```bash
-scripts/build-script test --require core,py,rust,ts,dart,java,cpp
+python scripts/build.py test --lang rust,python,node,dart,kotlin --strict
 ```
 
 Every smoke is driven by the shared fixture `test/fixtures/conformance.json`
@@ -46,4 +49,10 @@ Every smoke is driven by the shared fixture `test/fixtures/conformance.json`
 validated identically across languages.
 
 A wrapper whose toolchain is missing SKIPs **loudly** (never a silent pass);
-`--require` makes a chosen set fatal.
+`--strict` makes both a missing toolchain and any un-verifiable declared piece
+fatal, which is why every CI call carries it.
+
+Verification level per binding: `rust`/`python`/`ts`/`dart`/`java` run a runtime
+smoke against the REAL core binary; `cpp`/`go` run a compiled smoke (toolchain
+required); `swift` is compile-verified (`swift build`); the Kotlin facade is
+compile-checked when `kotlinc` is present (see `scripts/README.md`).

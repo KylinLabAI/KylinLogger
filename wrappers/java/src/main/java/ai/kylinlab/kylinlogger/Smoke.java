@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /** Java wrapper smoke — thin glue over the core. Assertions are driven by the
- * shared conformance fixture (KYLIN_CONF_*, injected by scripts/build-script). */
+ * shared conformance fixture (KYLIN_CONF_*, injected by `scripts/build.py test`). */
 public final class Smoke {
     private static final List<String> FALLBACK_FIELDS = List.of(
             "timestamp", "level", "service", "trace_id", "span_id", "device_id", "logger", "message", "fields");

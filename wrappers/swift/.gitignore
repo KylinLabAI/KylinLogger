@@ -1,4 +1,6 @@
 # SwiftPM build output
 .build/
 .swiftpm/
-Package.resolved
+# NOTE: Package.resolved is deliberately NOT ignored — 3rdModule §0/§4 requires
+# the declaration file AND the lock file to be committed so resolution is
+# reproducible (only dependency ENTITIES are ignored).

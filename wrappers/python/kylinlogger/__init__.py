@@ -7,8 +7,10 @@ implementation lives in the Rust core (``core/``) and is reached through
 ``include/kylinlogger.h``.
 
 The core binary is loaded at runtime (never embedded): the lookup order is
-``$KYLINLOGGER_LIB`` → ``$KYLINLOGGER_DIR/lib/<name>`` → the repo build tree
-(``core/target/release``) → the system loader path.
+``$KYLINLOGGER_LIB`` (the library FILE) → ``$KYLINLOGGER_DIR/lib/<name>`` → the
+system loader path. Both variables are exported by ``scripts/build.py`` (``build``
+and ``test``); the repo has a single artifact root ``build/``, so there is no
+in-tree path to hard-code here.
 """
 
 from __future__ import annotations
@@ -50,11 +52,6 @@ def _candidate_paths() -> Iterator[Path]:
     if env_dir:
         roots.append(Path(env_dir) / "lib")
         roots.append(Path(env_dir))
-    # Repo build tree: wrappers/python/kylinlogger/__init__.py -> <repo>
-    repo = Path(__file__).resolve().parents[3]
-    roots.append(repo / "core" / "target" / "release")
-    roots.append(repo / "core" / "target" / "debug")
-    roots.append(repo / "dist" / "lib")
     for root in roots:
         for name in names:
             yield root / name
@@ -74,7 +71,7 @@ def _load_core() -> ctypes.CDLL:
             tried.append(name)
     raise KylinLoggerError(
         "KylinLogger core library not found. Set KYLINLOGGER_LIB or "
-        "KYLINLOGGER_DIR, or build it with: cargo build --release --manifest-path core/Cargo.toml. "
+        "KYLINLOGGER_DIR, or build it with: python scripts/build.py build --lang rust --strict. "
         f"Tried: {tried}"
     )
 

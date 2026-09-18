@@ -1,5 +1,5 @@
 //! Rust wrapper smoke — thin glue over the core. Assertions are driven by the
-//! shared conformance fixture (KYLIN_CONF_*, injected by scripts/build-script).
+//! shared conformance fixture (KYLIN_CONF_*, injected by `scripts/build.py test`).
 //! Run: cargo run --example smoke
 
 use kylinlogger::{init, InitOptions};

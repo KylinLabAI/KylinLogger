@@ -14,35 +14,36 @@
 docs/engineering
 docs/production
 
-# SDK (centralized dist/build)
-dist/packages/
-dist/build/
-dist/out/
-build/
+# SDK artifact root (OutputFolder §0): the SINGLE root for every build output —
+# `build/.cache/`, `build/<platform>/<config>/` and the delivery staging root
+# `build/dist/` all live INSIDE it. There is deliberately no second top-level
+# `dist/`, `out/` or `target/` rule: the toolchains are redirected beneath
+# `build/` by scripts/build.py, and an ignored-but-live second root is exactly
+# the multi-root defect this contract forbids.
+/build/
 
-# Node.js / TypeScript
+# Python (the build script + wrapper helpers)
+__pycache__/
+*.pyc
+
+# Node.js / TypeScript — dependency ENTITIES only; the lock file IS committed
+# (3rdModule §0/§4: declaration + lock in, dependency entities out).
 node_modules/
-dist/
 coverage/
 *.tsbuildinfo
 
-# Python
-__pycache__/
-*.pyc
+# Python virtualenvs
 .venv/
 venv/
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
 
-# Dart
+# Dart — toolchain output only; the wrapper's pubspec.lock IS committed
 .dart_tool/
 
-# Rust
-target/
-
-# JVM — Gradle output is covered by build/; Eclipse/JDT-LS IDE compiles to
-# bin/. Scoped to JVM wrappers: Dart packages legitimately ship bin/ entrypoints.
+# JVM — Eclipse/JDT-LS IDE compiles to bin/. Scoped to the JVM wrappers: Dart
+# packages legitimately ship bin/ entrypoints.
 wrappers/java/bin/
 wrappers/kotlin/bin/
 

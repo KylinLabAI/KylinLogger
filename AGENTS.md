@@ -65,9 +65,10 @@ Rules:
   **fail-closed** (`***`) until it is: never raw, never a source fallback.
 - Every wrapper depends **only** on `include/kylinlogger.h`; changing it is a
   breaking change requiring a major version bump.
-- The single build engine is `scripts/build-script` (`build`/`test`/`clean`/
-  `package`/`publish`); CI only orchestrates. Missing toolchains SKIP loudly —
-  never a silent pass.
+- The single build entry point is `scripts/build.py` (`build`/`test`/`clean`/
+  `package`/`publish` — owned by the `app-release-build-script-creator`
+  contract); CI only orchestrates. Missing toolchains print `skip [lang]`, and
+  under `--strict` (every CI call) they are FATAL — never a silent pass.
 - Conformance fixtures in `test/` are the executable contract; the core and
   every wrapper MUST keep them green.
 
@@ -83,8 +84,10 @@ The repo follows the Kylin SDK layout (SSoT §5). When working here:
   add/rename/remove there is a breaking change.
 - **MUST** keep conformance tests centralized in `test/` with shared fixtures;
   no per-wrapper bespoke fixture copies.
-- **MUST** keep `dist/` as the only distribution root; `scripts/build-script
-  package` stages `lib/<os>/<arch>/` + `include/` there.
+- **MUST** keep `build/` as the only artifact root; `scripts/build.py package`
+  collects the deliverables into the delivery staging root `build/dist/`. There
+  is no second top-level `dist/` / `out/` / `target/` — the toolchains are
+  redirected beneath `build/`.
 - **MUST NOT** reorganize/rename `core/`, `include/`, `wrappers/`, `scripts/`,
   or `test/`.
 - When a feature needs a new top-level directory, confirm it does not collide
@@ -146,9 +149,10 @@ The repo follows the Kylin SDK layout (SSoT §5). When working here:
 
 ## Editing Rules
 
-- After changes, run `scripts/build-script test --require core,py,rust` (core +
-  wrapper smokes); never leave the matrix red.
-- Do not modify generated files directly (`dist/` output).
+- After changes, run `python scripts/build.py test --lang rust --strict` at
+  minimum (core + Rust binding), or the full set your toolchains support; never
+  leave the matrix red.
+- Do not modify generated files directly (`build/` output).
 - Preserve existing code style.
 - Never commit `docs/engineering` / `docs/production` symlinks (absolute
   machine paths; see `.gitignore`).
@@ -163,7 +167,7 @@ repository tree. Use `$TMPDIR` (macOS/Linux, fallback `/tmp`) or `$TEMP`
 
 ## Quality Bar
 
-- Core tests + wrapper smokes pass: `scripts/build-script test --require core,py,rust`
+- Core tests + wrapper smokes pass: `python scripts/build.py test --lang rust --strict`
 - `core/src/ffi.rs` and `include/kylinlogger.h` stay in sync (the C ABI contract)
 - Core compiles without warnings: `cargo test` / `cargo clippy` clean
 - Redaction cases: no-leak/no-loop/fail-closed MUST pass (core gate)

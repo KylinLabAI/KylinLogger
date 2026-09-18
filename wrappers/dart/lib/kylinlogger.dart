@@ -70,10 +70,10 @@ ffi.DynamicLibrary _loadCore() {
       candidates.add('$dir/$n');
     }
   }
-  for (final n in names) {
-    candidates.add('core/target/release/$n');
-    candidates.add('core/target/debug/$n');
-  }
+  // The repo has a single artifact root (`build/<platform>/<config>/lib`), whose
+  // name depends on the host — so no in-tree path is hard-coded here: the library
+  // file is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR, both exported by
+  // `scripts/build.py build` and `scripts/build.py test`.
   for (final c in candidates) {
     try {
       return ffi.DynamicLibrary.open(c);
@@ -90,7 +90,7 @@ ffi.DynamicLibrary _loadCore() {
   }
   throw KylinLoggerError(
       'KylinLogger core library not found. Set KYLINLOGGER_LIB / KYLINLOGGER_DIR '
-      'or build it with: cargo build --release --manifest-path core/Cargo.toml. '
+      'or build it with: python scripts/build.py build --lang rust --strict. '
       'Tried: $candidates');
 }
 

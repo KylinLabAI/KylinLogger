@@ -2,10 +2,17 @@ cmake_minimum_required(VERSION 3.15)
 project(kylinlogger_cpp_wrapper CXX)
 
 # Thin C++ wrapper (glue only) over the KylinLogger core C ABI.
-# Point KYLINLOGGER_LIB_DIR at the core build output (or the pulled artifact).
-set(KYLINLOGGER_LIB_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release"
-    CACHE PATH "Directory containing the built KylinLogger core library")
+# KYLINLOGGER_LIB_DIR is REQUIRED and has no in-tree default: every build lands
+# under the single artifact root `build/<platform>/<config>/lib`, whose name
+# depends on the host. The engine supplies it for you:
+#   python scripts/build.py test --lang cpp --strict
+set(KYLINLOGGER_LIB_DIR "" CACHE PATH "Directory containing the built KylinLogger core library")
+if(NOT KYLINLOGGER_LIB_DIR)
+    message(FATAL_ERROR
+        "KYLINLOGGER_LIB_DIR is not set — pass the core library directory, e.g. "
+        "-DKYLINLOGGER_LIB_DIR=<repo>/build/<os>-<arch>/release/lib "
+        "(or run the repo's scripts/build.py, which supplies it).")
+endif()
 
 add_library(kylinlogger_wrapper INTERFACE)
 target_include_directories(kylinlogger_wrapper INTERFACE

@@ -6,8 +6,9 @@
 //! It embeds no core source and re-implements no logic.
 //!
 //! The core binary is loaded at runtime via `libloading`:
-//! `$KYLINLOGGER_LIB` → `$KYLINLOGGER_DIR/lib/<name>` → the repo build tree
-//! (`core/target/release`) → the OS loader.
+//! `$KYLINLOGGER_LIB` (the library file) → `$KYLINLOGGER_DIR/lib/<name>` → the OS
+//! loader. Both are exported by `scripts/build.py build` / `... test`; the repo
+//! has a single artifact root (`build/`), so no in-tree path is hard-coded.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
@@ -75,14 +76,10 @@ fn candidate_paths() -> Vec<PathBuf> {
             }
         }
     }
-    // Repo build tree: <repo>/wrappers/rust/src/lib.rs -> <repo>
-    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
-        let repo = PathBuf::from(manifest).join("..").join("..");
-        for n in lib_names() {
-            out.push(repo.join("core").join("target").join("release").join(n));
-            out.push(repo.join("core").join("target").join("debug").join(n));
-        }
-    }
+    // No in-tree fallback path: the repo has a single artifact root
+    // (`build/<platform>/<config>/lib`) whose name depends on the host, so the
+    // library is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR — both exported
+    // by `scripts/build.py build` and `scripts/build.py test`.
     out
 }
 

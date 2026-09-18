@@ -27,8 +27,8 @@ boundary). Handle pattern + `i32` error codes; panics never cross the boundary.
 ## Build & test
 
 ```bash
-scripts/build-script build --release    # cargo build --release
-scripts/build-script test --require core
+python scripts/build.py build --lang rust --strict   # cargo build (cdylib + staticlib)
+python scripts/build.py test --lang rust --strict    # core unit tests + Rust binding smoke
 ```
 
 ## One-way dependency

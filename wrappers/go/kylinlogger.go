@@ -4,15 +4,21 @@
 // lifecycle, error-code -> error mapping. No business logic lives here.
 //
 // NOTE (deviation): Go binds the core via cgo at **compile time** (the Go
-// idiom) rather than dlopen at runtime like the other wrappers; set
-// CGO_CFLAGS / CGO_LDFLAGS (the build-script exports them) or point at the repo
-// build tree. Trace context is thread-local in the core, so WithTrace pins the
-// goroutine to its OS thread for the duration (see WithTrace).
+// idiom) rather than dlopen at runtime like the other wrappers. The library
+// DIRECTORY is not hard-coded: the core lands under the single artifact root
+// (build/<platform>/<config>/lib), whose name depends on the host — run the
+// wrapper through the engine, which exports CGO_CFLAGS + CGO_LDFLAGS:
+//
+//	python scripts/build.py test --lang go --strict
+//
+// Trace context is thread-local in the core, so WithTrace pins the goroutine to
+// its OS thread for the duration (see WithTrace).
 package kylinlogger
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../include
-#cgo LDFLAGS: -L${SRCDIR}/../../core/target/release -lkylinlogger
+// -L is supplied by the engine via CGO_LDFLAGS (see the note above).
+#cgo LDFLAGS: -lkylinlogger
 #include <stdlib.h>
 #include "kylinlogger.h"
 */

@@ -10,7 +10,8 @@ To ship `jslite`, the core must first be built for **WebAssembly**
 (`wasm32-*`) with a threading-free async path (no `std::thread`, no direct fs).
 That is a core change, tracked as a follow-up.
 
-Until then there is no `jslite` wrapper; `scripts/build-script test` reports the
-suite as a **loud SKIP** (never a silent pass).
+Until then there is no `jslite` wrapper and `js-lite` is deliberately **not
+declared** in `scripts/build.py`'s `LANGS` — a binding that can produce no asset
+must never be reported as green.
 
-Status: **blocked** — see the migration plan §11.2.
+Status: **blocked** — the WASM core build is tracked as a follow-up.

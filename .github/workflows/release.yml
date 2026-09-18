@@ -1,19 +1,22 @@
 # release.yml — OFFICIAL RELEASE ENV — KylinLogger SDK
 #
 # Trigger: v* tags ONLY, excluding pre-releases (vX.Y.Z-rcN run ci.yml).
+# Thin orchestration ONLY: every build / package / publish step is EXACTLY ONE
+# call to the in-repo build script `scripts/build.py` — the YAML never inlines a
+# toolchain command.
 #
-# Distribution policy: KylinLogger is NOT published to any language registry
-# (npm/PyPI). The core build artifact goes to KylinArtifacts (product
-# `kylinlogger`). The SOURCE repo gets NO release and there is no Gitee binary
-# mirror.
-#
-# Architecture (SSoT kylin-sdk-architecture.md §2): ONE Rust core (core/) + a C
-# ABI (include/kylinlogger.h) + thin glue wrappers (wrappers/<lang>/). The single
-# build engine is `scripts/build-script` (§5/§6) — this workflow only orchestrates.
+# Distribution policy (Engine §11 / PackageConfig §7 — route ① KylinArtifacts):
+# KylinLogger is a BINARY SDK. Its core build artifact AND its per-language
+# binding packages go to **KylinArtifacts** (product `kylinlogger`); it is not
+# published to a language registry (npm/PyPI/crates) and the repo declares no
+# `github-release` / `gitee-release` channel, so route ③ jobs
+# (`publish-sdk-repo` + its Gitee `mirror-gitee`) are deliberately ABSENT:
+# no `<AppName>-SDK` release repo, no Gitee mirror, and the SOURCE repo gets no
+# release. Re-route by adding the channel declaration first, then those jobs.
 name: Release
 
-# GitHub forbids combining `tags` and `tags-ignore`; pre-release exclusion is a
-# negative `!` pattern inside a single `tags` filter.
+# GitHub forbids combining `tags` and `tags-ignore`: the pre-release exclusion is
+# a negative `!` pattern inside a single `tags` filter (negative patterns win).
 on:
   push:
     tags:
@@ -24,8 +27,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
-  SCRIPT: scripts/build-script   # the single build engine (SSoT §5/§6)
+  PRODUCT: kylinlogger
+  SCRIPT: scripts/build.py
 
 jobs:
   # ─── Guard: workflow_dispatch without a tag ───────────────────────────────
@@ -38,85 +46,187 @@ jobs:
           echo "::warning::Triggered without a tag (ref: ${{ github.ref_name }}) — build/publish skipped."
           echo ""
           echo "To cut a release:"
-          echo "  1. Bump the version in core/Cargo.toml + the root VERSION file."
+          echo "  1. Bump the version EVERYWHERE it is declared — the root VERSION file plus"
+          echo "     core/Cargo.toml, wrappers/rust/Cargo.toml, wrappers/ts/package.json,"
+          echo "     wrappers/python/pyproject.toml, wrappers/python/kylinlogger/__init__.py,"
+          echo "     wrappers/dart/pubspec.yaml."
+          echo "     (the script's tag == manifest gate compares them ALL and fails under"
+          echo "     --strict on any drift, so one stale binding manifest cannot ship)"
           echo "  2. git tag -a v1.2.0 -m 'Release notes here'"
           echo "  3. git push origin v1.2.0"
 
-  # ─── Quality gate before any publish ──────────────────────────────────────
-  quality-gate:
-    name: Quality gate (core + wrappers)
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
+  # ─── Build the native core per platform (+ the `any` bindings once) ───────
+  # ONE script call per platform. The tag == manifest gate runs INSIDE the script
+  # (`--strict` makes a drifting tag fatal), so no version comparison is inlined
+  # here (ScriptContract §3.3: one implementation for local + CI).
+  #
+  # Each `-<language>-any` binding is staged by exactly ONE row (the portable ones
+  # by linux-x64, the macOS-only `swift` binding by darwin-arm64): they are
+  # platform-independent, and having two rows build one would emit the same
+  # filename and overwrite it in build/dist/ (Rule 15).
+  build-libs:
+    name: Build (${{ matrix.platform }})
+    # Closes the manual-dispatch hole: the trigger excludes -rc, this asserts it.
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            langs: rust,python,node,cpp,dart,kotlin,go
+          # macOS ships BOTH archs; macos-latest is arm64-only, so darwin-x64 is a
+          # cross target inside the Engine §3 matrix (--allow-cross below).
+          - os: macos-latest
+            platform: darwin-x64
+            langs: rust
+          - os: macos-latest
+            platform: darwin-arm64
+            langs: rust,swift
+          - os: windows-latest
+            platform: windows-x64
+            langs: rust
     steps:
+      - name: Assert this is an official release (no -rcN)
+        shell: bash
+        run: |
+          case "${{ github.ref_name }}" in
+            *-rc[0-9]*) echo "::error::pre-releases go to KylinArtifacts only via ci.yml (Engine §5)"; exit 1 ;;
+          esac
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - uses: dart-lang/setup-dart@v1
-      - name: Install C toolchain (cpp wrapper suite)
-        run: sudo apt-get update -y && sudo apt-get install -y cmake g++
-      - name: Test (core + wrappers)
-        run: python3 "$SCRIPT" test --require core,py,rust,ts,dart,java,cpp
-
-  # ─── Build the release-shaped artifact ────────────────────────────────────
-  build-package:
-    name: Build + package (release-shaped)
-    if: github.ref_type == 'tag'
-    needs: [quality-gate]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+          python-version: '3.x'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build + package
-        run: python3 "$SCRIPT" package --version "${{ github.ref_name }}"
+      # Provision EXACTLY the toolchains this row's `langs` needs: under `--strict`
+      # an absent toolchain is FATAL (not a skip), so every `langs` value must have
+      # a matching provisioning step here.
+      - uses: actions/setup-node@v4
+        if: contains(matrix.langs, 'node')
+        with:
+          node-version: '22'
+      - uses: dart-lang/setup-dart@v1
+        if: contains(matrix.langs, 'dart')
+      - uses: actions/setup-java@v4
+        if: contains(matrix.langs, 'kotlin')
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v5
+        if: contains(matrix.langs, 'go')
+        with:
+          go-version: 'stable'
+      - name: Install C toolchain (cpp binding)
+        if: contains(matrix.langs, 'cpp')
+        run: sudo apt-get update -y && sudo apt-get install -y cmake g++
+      - name: Verify the Swift toolchain (shipped by the macOS runner image)
+        if: contains(matrix.langs, 'swift')
+        run: swift --version
+      - name: Add the cross Rust target (macOS rows)
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: build/.cache
+          key: build-cache-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/package-lock.json', '**/go.sum', '**/wrappers/dart/pubspec.lock') }}
+          restore-keys: build-cache-${{ runner.os }}-
+      - name: Build + package (--strict is MANDATORY in CI)
+        # `shell: bash` is REQUIRED on the windows row (`"$SCRIPT"` is not pwsh).
+        shell: bash
+        run: |
+          # `package` only COLLECTS build/<p>/<c>/pkg -> build/dist/ (the delivery
+          # staging root) — it does not build, so `build` MUST run first, else a
+          # fresh runner uploads nothing and `if-no-files-found: error` fails.
+          python3 "$SCRIPT" build \
+            --lang "${{ matrix.langs }}" \
+            --platform "${{ matrix.platform }}" \
+            --version "${{ github.ref_name }}" \
+            --allow-cross \
+            --strict
+          python3 "$SCRIPT" package \
+            --platform "${{ matrix.platform }}" \
+            --version "${{ github.ref_name }}" \
+            --allow-cross \
+            --strict
       - name: Debug list artifacts
-        run: ls -l dist/packages/
+        shell: bash
+        run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinlogger-core
-          path: dist/packages/*
+          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-${{ matrix.platform }}
+          # The WHOLE delivery staging root — never a single-<product> glob, which
+          # silently drops sibling products while the run stays green.
+          path: build/dist/*
           retention-days: 1
           if-no-files-found: error
 
-  # ─── Destination: KylinArtifacts ──────────────────────────────────────────
-  # Republishing a v* tag is idempotent (the publisher replaces the
-  # product+version+platform slot).
+  # ─── Destination ①: KylinArtifacts (the centralized internal store) ───────
+  # Every platform tarball plus every `-any` binding, published in one pass:
+  # the publisher gates tag ownership only when it CREATES the release, so the
+  # loop adds zero wait and costs at most one wait per version.
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
-    if: github.ref_type == 'tag'
-    needs: [build-package]
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    needs: build-libs
     runs-on: ubuntu-latest
     env:
-      # build-script resolves the kyart CLI from KA_DIR (else KYLIN_OPC_DIR, else a Gitee clone).
-      KA_DIR: ${{ runner.temp }}/KylinArtifacts
-      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.x'
       - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # MANDATORY: `publish` resolves the artifact CLI from
+        # $KYLINARTIFACTS_DIR/scripts/kyart.py and hard-fails when it is absent —
+        # `kyart` is NOT a package-manager install. Cloned outside the worktree so
+        # it never pollutes build/dist/.
         run: |
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
           git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "${RUNNER_TEMP}/KylinArtifacts"
         env:
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: kylinlogger-*
+          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
           merge-multiple: true
-          path: dist/packages/
+          path: build/dist/
       - name: Debug list artifacts
-        run: ls -l dist/packages/
-      - name: Publish to KylinArtifacts (official channel)
-        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}"
+        run: ls -l build/dist/
+      - name: Asset gate (app-release-artifact-gate)
+        # The in-repo script deliberately does NOT re-implement PackageConfig §8
+        # naming/structure validation (see scripts/build.py's `package` note) — that
+        # is app-release-artifact-gate's job, and the in-repo `publish` only
+        # re-parses each asset name. The gate script is not published to a
+        # CI-reachable location yet, so this step is wired through the
+        # `ARTIFACT_GATE_SCRIPT` repo variable: set it to enable the independent
+        # gate. Unset ⇒ a LOUD warning, never a silent omission.
+        env:
+          GATE: ${{ vars.ARTIFACT_GATE_SCRIPT }}
+        run: |
+          if [ -z "${GATE:-}" ]; then
+            echo "::warning::ARTIFACT_GATE_SCRIPT is not set — the independent name/structure/size/sha256 gate did NOT run; validation falls back to the in-repo publish parser (ASSET_NAME_RE) plus the central store's own publish.py checks."
+            exit 0
+          fi
+          set -uo pipefail
+          shopt -s nullglob
+          rc=0
+          for f in build/dist/*; do
+            case "$f" in *.sha256) continue;; esac
+            [ -f "$f" ] || continue
+            [ -f "$GATE" ] || { echo "::error::ARTIFACT_GATE_SCRIPT '$GATE' not found"; exit 1; }
+            python3 "$GATE" check --file "$f" --source-tag "${{ github.ref_name }}" || rc=1
+          done
+          exit $rc
+      - name: Publish every asset (single publish endpoint)
+        # The script parses <product>/<version>/<platform> out of EACH asset name
+        # and attaches --release-type itself (official here, since no -rcN suffix)
+        # — the caller NEVER passes it (Engine §4.4). `--allow-cross` is passed on
+        # publish too (the rule is uniform across build/package/publish).
+        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --allow-cross --strict

@@ -1,6 +1,6 @@
 // TS wrapper smoke — thin glue over the core. Assertions are driven by the
-// shared conformance fixture (KYLIN_CONF_*, injected by scripts/build-script).
-// Run: node wrappers/ts/smoke.mjs   (after: npm install && cargo build --release)
+// shared conformance fixture (KYLIN_CONF_*, injected by `scripts/build.py test`).
+// Run: python scripts/build.py test --lang node --strict
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

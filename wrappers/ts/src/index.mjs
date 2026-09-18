@@ -5,12 +5,9 @@
 // The core binary is loaded at runtime (never embedded).
 
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 import koffi from 'koffi';
-
-const HERE = dirname(fileURLToPath(import.meta.url));
 
 export class KylinLoggerError extends Error {}
 
@@ -26,12 +23,10 @@ function candidatePaths() {
   const names = libNames();
   const dir = process.env.KYLINLOGGER_DIR;
   if (dir) for (const n of names) out.push(join(dir, 'lib', n), join(dir, n));
-  // Repo build tree: wrappers/ts/src -> <repo>
-  const repo = join(HERE, '..', '..', '..');
-  for (const n of names) {
-    out.push(join(repo, 'core', 'target', 'release', n));
-    out.push(join(repo, 'core', 'target', 'debug', n));
-  }
+  // No in-tree fallback path: the repo has a single artifact root
+  // (`build/<platform>/<config>/lib`) whose name depends on the host, so the
+  // library is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR — both exported by
+  // `scripts/build.py build` and `scripts/build.py test`.
   return out;
 }
 
@@ -50,7 +45,7 @@ function loadCore() {
   }
   throw new KylinLoggerError(
     `KylinLogger core library not found. Set KYLINLOGGER_LIB / KYLINLOGGER_DIR ` +
-      `or build it with: cargo build --release --manifest-path core/Cargo.toml. Tried: ${tried}`,
+      `or build it with: python scripts/build.py build --lang rust --strict. Tried: ${tried}`,
   );
 }
 

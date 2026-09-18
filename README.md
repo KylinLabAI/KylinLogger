@@ -1,6 +1,11 @@
 # KylinLogger
 
-Unified logging component for KylinLab products, version **0.1.0**.
+Unified logging component for KylinLab products.
+
+> The version is declared once and gated: `core/Cargo.toml` (canonical) + the root
+> `VERSION` file + every per-language wrapper manifest — see
+> [`scripts/README.md`](scripts/README.md). This README deliberately carries no
+> version literal, because it is copied into every published package.
 
 KylinLogger wraps each product's existing logger so every log record follows
 one standard structure, sensitive data is hidden automatically and guaranteed
@@ -24,13 +29,16 @@ One-way dependency: `app → KylinLogger → KylinMask`.
 ## Getting Started
 
 The core binary + thin wrappers are consumed as **build artifacts from
-KylinArtifacts** (or the local `dist/packages/` staging); each wrapper loads the
-core at runtime (`KYLINLOGGER_LIB` / `KYLINLOGGER_DIR`, else the build tree).
+KylinArtifacts** (or the local `build/dist/` staging). Each wrapper loads the core
+at runtime in the order `KYLINLOGGER_LIB` (the library file) → `KYLINLOGGER_DIR[/lib]`
+→ the OS loader — there is deliberately **no** in-tree fallback, because the single
+artifact root is `build/` and its path is host-dependent. `scripts/build.py` prints
+that pair after `build` and exports both for every `test` smoke.
 
 ```bash
-# Local: build the core, then exercise a thin wrapper
-scripts/build-script build --release
-python wrappers/python/smoke.py
+# Local: build the core, then exercise a thin wrapper through the single entry point
+python scripts/build.py build --lang rust --strict
+python scripts/build.py test --lang python --strict
 
 # Published: declare + pull the version-pinned binary artifact
 artifact-cli add kylinlogger --version v0.1.0
@@ -78,11 +86,11 @@ core/             the SINGLE implementation (Rust): envelope, level-gate,
 - `core/` — the single Rust implementation (see [`core/README.md`](core/README.md))
 - `include/kylinlogger.h` — the stable C ABI every wrapper depends on
 - `wrappers/` — thin per-language bindings (python, rust, ts, dart, java ✅ verified; cpp/go/kotlin/swift source-only; jslite blocked — see [`wrappers/README.md`](wrappers/README.md))
-- `scripts/build-script` — the **single** build engine (`build`/`test`/`clean`/`package`/`publish`)
+- `scripts/build.py` — the **single** build entry point (`build`/`test`/`clean`/`package`/`publish`; see [`scripts/README.md`](scripts/README.md))
 - `test/` — canonical conformance fixtures (`fixtures/`)
 - `vendor/kylinmask/` — gitignored cache of the published KylinMask **binary packages** from KylinArtifacts (node_modules analogy — never source, never committed)
 - `docs/` — engineering docs via symlinks into `kylin_app` (see `docs/references.md`)
-- `dist/` — distribution root (`packages/` / `build/`; gitignored)
+- `build/` — the **single** artifact root (gitignored): `build/<platform>/<config>/` intermediates + `build/dist/` delivery staging
 - `examples/` — integration demos
 
 ## Configuration
@@ -103,29 +111,41 @@ KylinMask dependency (set automatically by the conformance tooling):
 
 ## Development
 
-The single build engine is `scripts/build-script` (SSoT §6):
+The single build entry point is `scripts/build.py` (owned by the
+`app-release-build-script-creator` contract; the workflows only orchestrate):
 
 ```bash
-# Build the Rust core (cdylib + staticlib) and its C ABI header
-scripts/build-script build --release
+# Build the Rust core (cdylib + staticlib) and stage
+# kylinlogger-<version>-<platform>.tar.gz into build/dist/.
+# `--platform` omitted = the host-native target (CI pins it in its build/package
+# steps; `test` runs host-native and `publish` reads the staged `build/dist/`).
+python scripts/build.py build --lang rust --version v0.1.0 --strict
+python scripts/build.py package --version v0.1.0 --strict
 
-# Core tests + every wrapper smoke against the REAL core binary
-# (missing toolchains SKIP with a loud !! warning — never a silent pass)
-scripts/build-script test
-scripts/build-script test --require core,py,rust,ts,dart,java,cpp   # CI gate
+# Core tests + every binding's smoke against the REAL core binary
+# (a missing toolchain prints `skip`; under --strict it is FATAL).
+# CI runs one row per OS (see .github/workflows/ci.yml); locally use what you have:
+python scripts/build.py test --version v0.1.0
+python scripts/build.py test --lang rust,python,node,dart,kotlin --strict
 
-# Stage the release-shaped artifact: lib/<os>/<arch>/ + include/ + kylinlogger.json
-scripts/build-script package
+# Graded cleanup (the default never touches build/.cache)
+python scripts/build.py clean:artifact
 
 # Publish to KylinArtifacts (needs GITEE_RELEASE_TOKEN)
-scripts/build-script publish --version v0.1.0
+python scripts/build.py publish --version v0.1.0 --strict
 ```
 
-Direct wrapper smokes:
+Local builds and CI run **the same command**: the platform defaults to host-native locally while CI pins it in its
+`build`/`package` steps, and both pass the same exact `--version` — so a local artifact is byte-shaped exactly like the
+released one (Engine §4.1).
+
+Direct wrapper smokes — export the `KYLINLOGGER_DIR` that `build` printed first
+(there is no in-tree fallback; `<root>` = `build/<os>-<arch>/<config>`):
 
 ```bash
-python wrappers/python/smoke.py
-cargo run --example smoke --manifest-path wrappers/rust/Cargo.toml
+KYLINLOGGER_DIR=<root> python wrappers/python/smoke.py
+KYLINLOGGER_DIR=<root> CARGO_TARGET_DIR=build/<os>-<arch>/<config>/obj/cargo \
+  cargo run --example smoke --manifest-path wrappers/rust/Cargo.toml
 ```
 
 ## Contributing
