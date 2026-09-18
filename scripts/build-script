@@ -51,6 +51,10 @@ DIST = REPO_ROOT / "dist"
 BUILD_OUT = DIST / "build"
 PACKAGES_OUT = DIST / "packages"
 
+# The shared cross-language conformance contract. Every wrapper smoke consumes
+# it (via the KYLIN_CONF_* env the engine injects), so behavior is defined once.
+CONFORMANCE = REPO_ROOT / "test" / "fixtures" / "conformance.json"
+
 GITEE_KYLINARTIFACTS = "https://gitee.com/KylinLab/KylinArtifacts.git"
 
 
@@ -424,6 +428,48 @@ def _run_cpp_wrapper(env) -> str:
     return "PASS"
 
 
+def _load_conformance() -> dict:
+    try:
+        return json.loads(CONFORMANCE.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        die(f"cannot load conformance fixture {CONFORMANCE}: {exc}")
+
+
+def _validate_conformance(data: dict) -> None:
+    fields = data.get("envelope_fields")
+    if not isinstance(fields, list) or len(fields) != 9:
+        die(f"conformance fixture: envelope_fields must have 9 entries, got {fields!r}")
+    for key in ("service", "redaction", "cases", "device_id_pattern", "timestamp_pattern"):
+        if key not in data:
+            die(f"conformance fixture: missing required key {key!r}")
+    if not data["redaction"].get("value_mask"):
+        die("conformance fixture: redaction.value_mask missing")
+    if not data["redaction"].get("key_denylist"):
+        die("conformance fixture: redaction.key_denylist missing")
+    red_cases = data["cases"].get("redaction")
+    if not isinstance(red_cases, list) or not red_cases:
+        die("conformance fixture: cases.redaction must be a non-empty list")
+
+
+def _conformance_env(env: dict, data: dict) -> dict:
+    """Inject the shared fixture into a wrapper smoke (language-agnostic)."""
+    env["KYLIN_CONF_SERVICE"] = str(data["service"])
+    env["KYLIN_CONF_FIELDS"] = ",".join(data["envelope_fields"])
+    env["KYLIN_CONF_MASK"] = str(data["redaction"]["value_mask"])
+    # The deny key is single-sourced from the profile's key_denylist (never from
+    # JSON key order); the raw value comes from the first redaction case.
+    deny_key = str((data["redaction"].get("key_denylist") or ["password"])[0])
+    env["KYLIN_CONF_DENY_KEY"] = deny_key
+    raw = None
+    for case in data["cases"].get("redaction", []):
+        value = (case.get("fields") or {}).get(deny_key)
+        if isinstance(value, str):
+            raw = value
+            break
+    env["KYLIN_CONF_SECRET"] = raw or "hunter2"
+    return env
+
+
 def _run_ts_wrapper(env) -> str:
     if not (which("node") and which("npm")):
         print("    !! ts wrapper suite SKIPPED (node/npm not found)")
@@ -541,6 +587,10 @@ def cmd_test(args) -> None:
     # Best-effort provision the one-way KylinMask dependency (redaction suites);
     # a missing package is fail-closed-safe and simply lowers coverage.
     _kylinmask_env(env, ensure_kylinmask())
+    # The shared conformance fixture drives every wrapper smoke (one contract).
+    conf = _load_conformance()
+    _validate_conformance(conf)
+    _conformance_env(env, conf)
 
     suites = {
         "core": _run_core_tests,

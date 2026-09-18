@@ -41,5 +41,9 @@ run them all through the single engine:
 scripts/build-script test --require core,py,rust,ts,dart,java,cpp
 ```
 
+Every smoke is driven by the shared fixture `test/fixtures/conformance.json`
+(the engine injects it as `KYLIN_CONF_*`), so the contract is defined once and
+validated identically across languages.
+
 A wrapper whose toolchain is missing SKIPs **loudly** (never a silent pass);
 `--require` makes a chosen set fatal.
