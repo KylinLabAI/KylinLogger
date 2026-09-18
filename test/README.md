@@ -4,11 +4,9 @@ Centralized conformance suite — the executable contract for KylinLogger.
 
 | Path | Purpose |
 |---|---|
-| `fixtures/` | canonical `conformance.json` (golden inputs/outputs per category E1–E11) |
-| `runners/` | per-language runners for the **legacy** adapters (`adapters/*`), being retired |
+| `fixtures/` | canonical `conformance.json` (golden inputs/outputs) |
 
-The **current** architecture (SSoT `kylin-sdk-architecture.md`) tests through the
-single engine instead:
+Testing runs through the single engine (SSoT `kylin-sdk-architecture.md`):
 
 ```bash
 scripts/build-script test --require core,py,rust   # core unit tests + wrapper smokes

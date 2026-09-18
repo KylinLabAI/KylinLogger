@@ -21,27 +21,6 @@ fail-closed by construction.
 
 One-way dependency: `app → KylinLogger → KylinMask`.
 
-## Legacy adapters (being retired)
-
-> **Deprecated** — superseded by the `core/` + `wrappers/` architecture below.
-> These per-language packages re-implemented the modules locally; each is being
-> replaced wave-by-wave by a thin wrapper over the single core. **Do not add new
-> logic here.** Redaction in every adapter is always delegated to the KylinMask
-> SDK `logger-v1` profile (fail-closed).
-
-| Adapter | Wraps | Runtime |
-|---|---|---|
-| [adapters/ts](adapters/ts/) | pino 9.x | Node.js 20/22 LTS, Electron |
-| [adapters/python](adapters/python/) | loguru 0.7.x | CPython 3.11/3.12 |
-| [adapters/rust](adapters/rust/) | — | Rust 2021 (edition) |
-| [adapters/jslite](adapters/jslite/) | — | Any JS engine (zero-dep) |
-| [adapters/dart](adapters/dart/) | — | Dart ≥3.0 |
-| [adapters/swift](adapters/swift/) | — | Swift 5.9 (macOS 12+) |
-| [adapters/cpp](adapters/cpp/) | — | C++17 (header-only) |
-| [adapters/java](adapters/java/) | — | JDK 21 (zero deps) |
-| [adapters/go](adapters/go/) | — | Go 1.21 (cgo→KylinMask) |
-| [adapters/kotlin](adapters/kotlin/) | — | Kotlin/JVM 17 (Gradle) |
-
 ## Getting Started
 
 The core binary + thin wrappers are consumed as **build artifacts from
@@ -100,12 +79,11 @@ core/             the SINGLE implementation (Rust): envelope, level-gate,
 - `include/kylinlogger.h` — the stable C ABI every wrapper depends on
 - `wrappers/` — thin per-language bindings (python, rust, ts, dart, java ✅ verified; cpp/go/kotlin/swift source-only; jslite blocked — see [`wrappers/README.md`](wrappers/README.md))
 - `scripts/build-script` — the **single** build engine (`build`/`test`/`clean`/`package`/`publish`)
-- `test/` — centralized conformance suite (canonical fixtures + runners)
+- `test/` — canonical conformance fixtures (`fixtures/`)
 - `vendor/kylinmask/` — gitignored cache of the published KylinMask **binary packages** from KylinArtifacts (node_modules analogy — never source, never committed)
 - `docs/` — engineering docs via symlinks into `kylin_app` (see `docs/references.md`)
 - `dist/` — distribution root (`packages/` / `build/`; gitignored)
 - `examples/` — integration demos
-- `adapters/` — **legacy** per-language adapters, being retired as their wrappers land (superseded by the `core/` + `wrappers/` layout above)
 
 ## Configuration
 
@@ -149,8 +127,6 @@ Direct wrapper smokes:
 python wrappers/python/smoke.py
 cargo run --example smoke --manifest-path wrappers/rust/Cargo.toml
 ```
-
-Legacy adapters (being retired) still use `tools/build.py` during the migration.
 
 ## Contributing
 

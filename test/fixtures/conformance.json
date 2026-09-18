@@ -1,7 +1,7 @@
 {
   "version": 1,
   "profile": "logger-v1",
-  "description": "KylinLogger canonical conformance fixtures — the executable contract (SC8). Consumed byte-identically by the TS runner (node:test) and the Python runner (pytest). Placeholder tokens are resolved by each runner: \"<TS>\" matches ISO-8601 UTC ms (regex), \"<DEVICE_ID>\" matches ^[0-9a-f]{16}$, \"<TRACE_ID>\" matches the trace_id bound at runtime. Golden masked outputs contain only '***' for deny-list values (logger-v1 key_denylist).",
+  "description": "KylinLogger canonical conformance fixtures — the executable contract (SC8). Consumed by the cross-language conformance runners over the single core (see the migration plan §11.2 item 5). Placeholder tokens are resolved by each runner: \"<TS>\" matches ISO-8601 UTC ms (regex), \"<DEVICE_ID>\" matches ^[0-9a-f]{16}$, \"<TRACE_ID>\" matches the trace_id bound at runtime. Golden masked outputs contain only '***' for deny-list values (logger-v1 key_denylist).",
   "service": "conformance-svc",
   "level_default": "info",
   "env_gates": { "dev": "TRACE", "test": "DEBUG", "prod": "INFO" },

@@ -14,4 +14,4 @@ Claude Code as well. Do not skip this step.
 
 - Extended thinking is recommended for architectural changes.
 - Conformance fixtures in `test/fixtures/` are the executable contract —
-  keep them green for both adapters.
+  keep them green for the core and every wrapper.

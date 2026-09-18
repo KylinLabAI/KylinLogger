@@ -38,8 +38,8 @@ Which docs to read by task type:
 ## SDK Rules (for AI agents)
 
 This is a **brand-agnostic SDK**, not an app. There is NO App System Logger and
-NO App Context. The SDK exposes a portable log API implemented as thin
-per-language adapters.
+NO App Context. The SDK exposes a portable log API implemented as a **single
+Rust core with thin per-language wrappers**.
 
 ### Architecture (SSoT: `kylin-sdk-architecture.md`)
 
@@ -59,10 +59,10 @@ Rules:
 
 - Redaction is **always** delegated to KylinMask `logger-v1` — NEVER add a
   local deny-list or raw fallback anywhere in this repo. The core consumes
-  KylinMask **binary-only over its C ABI**; the profile ships in the KylinMask
-  package (`KYLINMASK_DIR` / `KYLINMASK_LIB` / `KYLINMASK_PROFILE`). If it is
-  missing, the sink is **fail-closed** (`***`) — never raw, never a source
-  fallback.
+  KylinMask **binary-only over its C ABI**; the profile is expected from the
+  KylinMask package (`configs/profiles/logger-v1.json`, via `KYLINMASK_DIR` /
+  `KYLINMASK_LIB` / `KYLINMASK_PROFILE`) — **not yet published**, so the sink is
+  **fail-closed** (`***`) until it is: never raw, never a source fallback.
 - Every wrapper depends **only** on `include/kylinlogger.h`; changing it is a
   breaking change requiring a major version bump.
 - The single build engine is `scripts/build-script` (`build`/`test`/`clean`/
@@ -70,8 +70,6 @@ Rules:
   never a silent pass.
 - Conformance fixtures in `test/` are the executable contract; the core and
   every wrapper MUST keep them green.
-- `adapters/` is **legacy**, being retired as each wrapper lands — do not add
-  new logic there.
 
 ### Layout Rules
 
@@ -88,7 +86,7 @@ The repo follows the Kylin SDK layout (SSoT §5). When working here:
 - **MUST** keep `dist/` as the only distribution root; `scripts/build-script
   package` stages `lib/<os>/<arch>/` + `include/` there.
 - **MUST NOT** reorganize/rename `core/`, `include/`, `wrappers/`, `scripts/`,
-  or `test/`, and MUST NOT add logic to `adapters/` (legacy, being retired).
+  or `test/`.
 - When a feature needs a new top-level directory, confirm it does not collide
   with an existing one before creating it.
 

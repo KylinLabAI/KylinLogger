@@ -20,9 +20,6 @@ dist/build/
 dist/out/
 build/
 
-# local build script output (tools/build.py)
-/out/
-
 # Node.js / TypeScript
 node_modules/
 dist/
@@ -38,16 +35,17 @@ venv/
 .pytest_cache/
 .mypy_cache/
 
+# Dart
+.dart_tool/
+
 # Rust
 target/
 
 # JVM — Gradle output is covered by build/; Eclipse/JDT-LS IDE compiles to
-# bin/. Scoped to JVM projects: Dart packages legitimately ship bin/ entrypoints.
-adapters/java/bin/
-adapters/kotlin/bin/
-test/runners/java/bin/
-test/runners/kotlin/bin/
+# bin/. Scoped to JVM wrappers: Dart packages legitimately ship bin/ entrypoints.
+wrappers/java/bin/
+wrappers/kotlin/bin/
 
 # Vendored binary dependencies (pulled from KylinArtifacts — node_modules analogy,
-# NEVER committed): tools/build.py kylinmask-pull -> vendor/kylinmask/
+# NEVER committed): the KylinMask binary package cache -> vendor/kylinmask/
 vendor/

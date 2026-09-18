@@ -34,4 +34,6 @@ scripts/build-script test --require core
 ## One-way dependency
 
 `KylinLogger core → KylinMask core` (binary only, over KylinMask's C ABI; never
-source). The redaction profile ships inside the KylinMask package.
+source). The redaction profile is expected from the KylinMask package
+(`configs/profiles/logger-v1.json`) — **not yet published**, so redaction is
+fail-closed until it is.

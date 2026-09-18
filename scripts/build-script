@@ -2,7 +2,9 @@
 # -*- coding: utf-8 -*-
 """build-script — the SINGLE KylinLogger build engine (SSoT kylin-sdk-architecture §5/§6).
 
-Verbs (SSoT §6/§9): build | test | clean | package | publish
+Verbs: kylinmask-pull | build | test | clean | package | publish
+(build/test/clean/package/publish mirror SSoT §6/§9; `kylinmask-pull` provisions
+the one-way KylinMask binary dependency into the gitignored vendor cache.)
 
 This is the only build entry point shared by local and CI; workflow YAML must
 only orchestrate (call subcommands), never inline per-language commands.
@@ -12,16 +14,18 @@ Architecture (SSoT §2): one Rust core (core/) exporting a C ABI
 cdylib + staticlib; wrappers are tested against the built core.
 
 Usage:
+    scripts/build-script kylinmask-pull [--version v0.1.0-rc2] [--force]
     scripts/build-script build [--release]
-    scripts/build-script test [--require py,rust]
+    scripts/build-script test [--require core,py,rust,ts,dart,java,cpp]
     scripts/build-script clean [--all]
-    scripts/build-script package
+    scripts/build-script package [--version v0.1.0]
     scripts/build-script publish --version v0.1.0 [--notes "..."]
     scripts/build-script --list
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -31,7 +35,9 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 
 PRODUCT = "kylinlogger"
@@ -141,6 +147,199 @@ def cargo() -> str:
     if not exe:
         die("cargo not found on PATH — the Rust core needs a Rust toolchain.")
     return exe
+
+
+# ---------------------------------------------------------------------------
+# KylinMask one-way binary dependency (KylinLogger -> KylinMask)
+# Consumed EXCLUSIVELY as published binary packages from KylinArtifacts, pulled
+# into the gitignored vendor cache `vendor/kylinmask/` (node_modules analogy).
+# KYLINMASK_DIR / KYLINMASK_LIB / KYLINMASK_PROFILE are the env contract.
+# ---------------------------------------------------------------------------
+KM_PRODUCT = "kylinmask"
+# The core consumes only the native lib + profile (dlopen over the C ABI), so we
+# pull just the host's <os>-<arch> native package.
+KM_LIB_NAMES = ("libkylinmask.dylib", "libkylinmask.so", "kylinmask.dll", "libkylinmask.dll")
+VENDOR_DIR = REPO_ROOT / "vendor" / "kylinmask"
+
+
+def km_lib_dir(kdir: str) -> Path:
+    return Path(kdir) / "lib"
+
+
+def km_profile(kdir: str) -> Path:
+    return Path(kdir) / "configs" / "profiles" / "logger-v1.json"
+
+
+def km_native_lib(kdir: str) -> Path | None:
+    """Locate the native lib (explicit KYLINMASK_LIB wins; else <dir>/lib)."""
+    env_lib = os.environ.get("KYLINMASK_LIB")
+    if env_lib and os.path.isfile(env_lib):
+        return Path(env_lib)
+    for name in KM_LIB_NAMES:
+        p = km_lib_dir(kdir) / name
+        if p.is_file():
+            return p
+    return None
+
+
+def _vendor_populated() -> bool:
+    # The core consumes only the native lib; a cache without it is not ready.
+    return (VENDOR_DIR / "meta.json").is_file() and km_native_lib(str(VENDOR_DIR)) is not None
+
+
+def kylinmask_dir() -> str:
+    """KylinMask package root: KYLINMASK_DIR wins, else the vendor cache, else ''."""
+    env_dir = os.environ.get("KYLINMASK_DIR")
+    if env_dir:
+        return env_dir
+    return str(VENDOR_DIR) if _vendor_populated() else ""
+
+
+def _kylinmask_env(env: dict, kdir: str) -> dict:
+    """Add the KYLINMASK_* contract to a subprocess env (no-op when unprovisioned)."""
+    if not kdir:
+        return env
+    env["KYLINMASK_DIR"] = str(kdir)
+    lib = km_native_lib(kdir)
+    if lib:
+        env["KYLINMASK_LIB"] = str(lib)
+        lib_dir = str(lib.parent)
+        env["DYLD_LIBRARY_PATH"] = lib_dir + os.pathsep + env.get("DYLD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = lib_dir + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+        env["PATH"] = lib_dir + os.pathsep + env.get("PATH", "")
+    prof = km_profile(kdir)
+    if prof.is_file():
+        env["KYLINMASK_PROFILE"] = str(prof)
+    return env
+
+
+def _km_pull_asset(tooling: Path, version: str | None, out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [sys.executable, str(tooling / "scripts" / "pull.py"),
+           "--product", KM_PRODUCT, "--platform", host_platform(), "--out", str(out_dir)]
+    if version:
+        cmd += ["--version", version]
+    run(cmd)
+    files = [p for p in out_dir.iterdir() if p.is_file() and not p.name.endswith(".sha256")]
+    if len(files) != 1:
+        raise RuntimeError(f"expected exactly one asset, got {[p.name for p in files]}")
+    return files[0]
+
+
+def _km_version_from_asset(asset: Path) -> str | None:
+    """Recover the version from `kylinmask-<version>-<platform>.<ext>`."""
+    name = asset.name
+    if name.startswith(f"{KM_PRODUCT}-"):
+        for ext in (".tar.gz", ".zip"):
+            suffix = f"-{host_platform()}{ext}"
+            if name.endswith(suffix):
+                return name[len(KM_PRODUCT) + 1:-len(suffix)]
+    return None
+
+
+def _km_extract(asset: Path, dest: Path) -> None:
+    """Extract the published native package into `dest` (top-level layout:
+    `lib/` + `include/`), replacing any previous tree."""
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    try:
+        if asset.name.endswith(".zip"):
+            with zipfile.ZipFile(asset) as zf:
+                zf.extractall(dest)
+        else:
+            with tarfile.open(asset, "r:gz") as tf:
+                tf.extractall(dest)
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
+def _do_kylinmask_pull(version: str | None, force: bool) -> None:
+    """Best-effort pull of the KylinMask native binary package (never hard-fails)."""
+    meta_path = VENDOR_DIR / "meta.json"
+    if not force and _vendor_populated():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            meta = None
+        if (isinstance(meta, dict) and meta.get("host_platform") == host_platform()
+                and version in (None, meta.get("version"))):
+            print(f"==> vendor cache hit: kylinmask {meta.get('version')} ({meta.get('host_platform')})")
+            if not km_profile(str(VENDOR_DIR)).is_file():
+                print("    !! logger-v1 profile absent — redaction stays FAIL-CLOSED (values '***')")
+            return
+    try:
+        tooling, is_temp = _kylinartifacts_tooling()
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"    !! KylinArtifacts tooling unavailable ({exc}) — previous vendor cache preserved")
+        return
+    try:
+        with tempfile.TemporaryDirectory(prefix="kylinmask-pull-") as tmp:
+            tmp = Path(tmp)
+            staging = tmp / "vendor"
+            staging.mkdir(parents=True)
+            try:
+                asset = _km_pull_asset(tooling, version, tmp / "native")
+                digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+                _km_extract(asset, staging)
+            except (subprocess.CalledProcessError, RuntimeError, OSError, EOFError,
+                    zipfile.BadZipFile, tarfile.ReadError, zlib.error) as exc:
+                print(f"    !! kylinmask asset unavailable ({exc}) — previous vendor cache preserved")
+                return
+            if km_native_lib(str(staging)) is None:
+                print("    !! pulled package has no native lib — previous vendor cache preserved")
+                return
+            print(f"    + native {asset.name}")
+            if not km_profile(str(staging)).is_file():
+                print("    !! logger-v1 profile absent from the KylinMask package — redaction "
+                      "stays FAIL-CLOSED (values masked to '***') until KylinMask ships "
+                      "configs/profiles/logger-v1.json in the package")
+            # Write the manifest INTO the staging tree first, then swap — so any
+            # failure before the swap leaves the previous cache fully intact.
+            meta = {"version": _km_version_from_asset(asset) or version or "latest",
+                    "host_platform": host_platform(),
+                    "assets": {"native": {"sha256": digest, "file": asset.name}},
+                    "pulled_at": datetime.datetime.now().isoformat(timespec="seconds")}
+            (staging / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            # Swap: move the old cache aside first so a failed cross-device copy
+            # never destroys a previously good cache.
+            backup: Path | None = None
+            if VENDOR_DIR.exists():
+                backup = VENDOR_DIR.with_name(VENDOR_DIR.name + ".bak")
+                shutil.rmtree(backup, ignore_errors=True)
+                shutil.move(str(VENDOR_DIR), str(backup))
+            try:
+                shutil.move(str(staging), str(VENDOR_DIR))
+            except Exception as exc:
+                if backup is not None and backup.exists():
+                    shutil.rmtree(VENDOR_DIR, ignore_errors=True)
+                    shutil.move(str(backup), str(VENDOR_DIR))
+                print(f"    !! vendor swap failed ({exc}) — previous cache preserved")
+                return
+            if backup is not None:
+                shutil.rmtree(backup, ignore_errors=True)
+            print(f"==> kylinmask-pull complete: {VENDOR_DIR}")
+    except Exception as exc:  # never hard-fail: a missing dep only lowers coverage
+        print(f"    !! kylinmask-pull failed ({exc}) — previous vendor cache preserved")
+    finally:
+        if is_temp:
+            shutil.rmtree(tooling.parent, ignore_errors=True)
+
+
+def ensure_kylinmask() -> str:
+    """Return the KylinMask package root, provisioning the vendor cache if absent."""
+    kdir = kylinmask_dir()
+    if kdir:
+        return kdir
+    if which("git"):
+        _do_kylinmask_pull(version=None, force=False)
+    return kylinmask_dir()
+
+
+def cmd_kylinmask_pull(args) -> None:
+    print(f"==> [{PRODUCT_TITLE}] kylinmask-pull (binary package from KylinArtifacts)")
+    _do_kylinmask_pull(args.version or os.environ.get("KYLINMASK_VERSION"), args.force)
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +538,9 @@ def cmd_test(args) -> None:
         env["KYLINLOGGER_LIB"] = str(lib)
     else:
         print("    !! core lib unavailable — wrapper suites will SKIP")
+    # Best-effort provision the one-way KylinMask dependency (redaction suites);
+    # a missing package is fail-closed-safe and simply lowers coverage.
+    _kylinmask_env(env, ensure_kylinmask())
 
     suites = {
         "core": _run_core_tests,
@@ -464,7 +666,6 @@ def _kylinartifacts_tooling() -> tuple[Path, bool]:
         cand = Path(os.path.expanduser(opc)) / "KylinArtifacts"
         if (cand / "scripts" / "kyart.py").is_file():
             return cand, False
-    import tempfile
     clone = Path(tempfile.mkdtemp(prefix="kylinartifacts-tooling-")) / "KylinArtifacts"
     print(f"==> cloning KylinArtifacts tooling into {clone}")
     run(["git", "clone", "--depth", "1", GITEE_KYLINARTIFACTS, str(clone)])
@@ -518,6 +719,11 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="build-script", description="Single KylinLogger build engine.")
     p.add_argument("--list", action="store_true", help="show the matrix and exit")
     sub = p.add_subparsers(dest="cmd")
+
+    c = sub.add_parser("kylinmask-pull", help="pull the KylinMask binary package into vendor/kylinmask/")
+    c.add_argument("--version", default=None, help="pin a version, e.g. v0.1.0-rc2 (default: latest)")
+    c.add_argument("--force", action="store_true", help="re-pull even when the cache matches")
+    c.set_defaults(fn=cmd_kylinmask_pull)
 
     c = sub.add_parser("build", help="build the Rust core")
     c.add_argument("--release", action="store_true", help="optimized build (default: debug)")

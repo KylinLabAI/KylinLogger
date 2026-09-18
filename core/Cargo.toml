@@ -21,5 +21,7 @@ sha2 = "0.10"
 # One-way dependency (KylinLogger -> KylinMask): the sink dlopens the published
 # KylinMask cdylib (binary package from KylinArtifacts -> vendor cache) over the
 # stable C ABI — policy: consume libraries, never source. The lib path resolves
-# via KYLINMASK_LIB / KYLINMASK_DIR (exported by the build-script from the cache).
+# via KYLINMASK_LIB / KYLINMASK_DIR (exported by `build-script test` when
+# provisioning succeeds; the profile is expected from the KylinMask package and
+# is not yet published, so redaction is fail-closed until it is).
 libloading = "0.8"
