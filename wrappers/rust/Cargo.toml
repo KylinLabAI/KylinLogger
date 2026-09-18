@@ -1,0 +1,13 @@
+[package]
+name = "kylinlogger"
+version = "0.1.0"
+edition = "2021"
+description = "KylinLogger thin Rust wrapper (glue over the KylinLogger core C ABI; no business logic, no core source)."
+license = "Apache-2.0"
+repository = "https://gitee.com/KylinLab/KylinLogger"
+
+[dependencies]
+# Runtime loader for the core binary pulled from KylinArtifacts (§4 rule 2).
+libloading = "0.8"
+# Type conversion only (options/fields JSON bridges) — not business logic.
+serde_json = "1"

@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""build-script — the SINGLE KylinLogger build engine (SSoT kylin-sdk-architecture §5/§6).
+
+Verbs (SSoT §6/§9): build | test | clean | package | publish
+
+This is the only build entry point shared by local and CI; workflow YAML must
+only orchestrate (call subcommands), never inline per-language commands.
+
+Architecture (SSoT §2): one Rust core (core/) exporting a C ABI
+(include/kylinlogger.h) + thin glue wrappers (wrappers/<lang>/). The core ships
+cdylib + staticlib; wrappers are tested against the built core.
+
+Usage:
+    scripts/build-script build [--release]
+    scripts/build-script test [--require py,rust]
+    scripts/build-script clean [--all]
+    scripts/build-script package
+    scripts/build-script publish --version v0.1.0 [--notes "..."]
+    scripts/build-script --list
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform as platform_mod
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+PRODUCT = "kylinlogger"
+PRODUCT_TITLE = "KylinLogger"
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent
+CORE = REPO_ROOT / "core"
+WRAPPERS = REPO_ROOT / "wrappers"
+INCLUDE = REPO_ROOT / "include"
+DIST = REPO_ROOT / "dist"
+BUILD_OUT = DIST / "build"
+PACKAGES_OUT = DIST / "packages"
+
+GITEE_KYLINARTIFACTS = "https://gitee.com/KylinLab/KylinArtifacts.git"
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+_SECRET_RE = re.compile(r"(oauth2:)[^@/\s]+(@)")
+
+
+def redact(s: str) -> str:
+    """Mask embedded credentials (e.g. `oauth2:<token>@`) before logging."""
+    return _SECRET_RE.sub(r"\1***\2", s)
+
+
+def run(cmd, cwd=REPO_ROOT, env=None, check=True):
+    print("    " + redact(" ".join(str(c) for c in cmd)))
+    return subprocess.run([str(c) for c in cmd], cwd=str(cwd), env=env, check=check)
+
+
+def which(name: str) -> str | None:
+    return shutil.which(name)
+
+
+def die(msg: str) -> None:
+    sys.exit(f"error: {msg}")
+
+
+def version() -> str:
+    """Read the canonical version from core/Cargo.toml (single source of truth)."""
+    text = (CORE / "Cargo.toml").read_text(encoding="utf-8")
+    v = None
+    for line in text.splitlines():
+        if line.strip().startswith("version"):
+            v = line.split("=", 1)[1].strip().strip('"')
+            break
+    if not v:
+        die("version not found in core/Cargo.toml")
+    vf = REPO_ROOT / "VERSION"
+    if vf.is_file():
+        file_ver = vf.read_text(encoding="utf-8").strip()
+        if file_ver != v:
+            die(f"version drift: VERSION={file_ver!r} != core/Cargo.toml={v!r}")
+    return v
+
+
+def resolve_tag(explicit: str | None, manifest_ver: str) -> str:
+    """Asset version tag: an explicit value (the CI tag, e.g. `v0.1.0-rc1`)
+    wins, else `v<manifest>`. The base version must match the manifest so
+    `package` and `publish` can never drift."""
+    tag = (explicit or f"v{manifest_ver}").strip()
+    if not tag.startswith("v"):
+        tag = f"v{tag}"
+    base = tag[1:].split("-", 1)[0].split("+", 1)[0]
+    if base != manifest_ver:
+        die(f"version mismatch: {tag!r} base {base!r} != core/Cargo.toml {manifest_ver!r}")
+    return tag
+
+
+def os_slug() -> str:
+    return {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
+
+
+def arch_slug() -> str:
+    """Canonical arch: x64 (never amd64/x86_64), per SSoT §3."""
+    m = platform_mod.machine().lower()
+    if m in ("arm64", "aarch64"):
+        return "arm64"
+    return "x64"
+
+
+def host_platform() -> str:
+    return f"{os_slug()}-{arch_slug()}"
+
+
+def core_lib_names() -> list[str]:
+    if sys.platform == "win32":
+        return ["kylinlogger.dll"]
+    if sys.platform == "darwin":
+        return ["libkylinlogger.dylib"]
+    return ["libkylinlogger.so"]
+
+
+def core_lib_path(release: bool = True) -> Path | None:
+    profile = "release" if release else "debug"
+    for name in core_lib_names():
+        p = CORE / "target" / profile / name
+        if p.is_file():
+            return p
+    return None
+
+
+def cargo() -> str:
+    exe = which("cargo")
+    if not exe:
+        die("cargo not found on PATH — the Rust core needs a Rust toolchain.")
+    return exe
+
+
+# ---------------------------------------------------------------------------
+# build
+# ---------------------------------------------------------------------------
+def cmd_build(args) -> None:
+    print(f"==> [{PRODUCT_TITLE}] build core ({'release' if args.release else 'debug'})")
+    flags = ["--release"] if args.release else []
+    run([cargo(), "build", *flags, "--manifest-path", str(CORE / "Cargo.toml")])
+    lib = core_lib_path(args.release)
+    if lib:
+        print(f"    core artifact: {lib} ({lib.stat().st_size:,} bytes)")
+    print("    C ABI header:  include/kylinlogger.h")
+
+
+# ---------------------------------------------------------------------------
+# test
+# ---------------------------------------------------------------------------
+def _run_core_tests(env) -> str:
+    if not which("cargo"):
+        print("    !! core suite SKIPPED (cargo not found)")
+        return "SKIPPED"
+    print("==> core: cargo test")
+    try:
+        run([cargo(), "test", "--quiet", "--manifest-path", str(CORE / "Cargo.toml")], env=env)
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    return "PASS"
+
+
+def _run_python_wrapper(env) -> str:
+    if not which("python") and not which("python3"):
+        print("    !! py wrapper suite SKIPPED (python not found)")
+        return "SKIPPED"
+    if core_lib_path() is None:
+        print("    !! py wrapper suite SKIPPED (core lib not built)")
+        return "SKIPPED"
+    print("==> python wrapper: smoke")
+    py = sys.executable
+    try:
+        run([py, str(WRAPPERS / "python" / "smoke.py")], env=env)
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    return "PASS"
+
+
+def _run_rust_wrapper(env) -> str:
+    if not which("cargo"):
+        print("    !! rust wrapper suite SKIPPED (cargo not found)")
+        return "SKIPPED"
+    if core_lib_path() is None:
+        print("    !! rust wrapper suite SKIPPED (core lib not built)")
+        return "SKIPPED"
+    print("==> rust wrapper: smoke (cargo run --example smoke)")
+    try:
+        run([cargo(), "run", "--quiet", "--manifest-path",
+             str(WRAPPERS / "rust" / "Cargo.toml"), "--example", "smoke"], env=env)
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    return "PASS"
+
+
+def _run_cpp_wrapper(env) -> str:
+    if not (which("cmake") and (which("c++") or which("g++") or which("cl"))):
+        print("    !! cpp wrapper suite SKIPPED (cmake or C++ compiler not found)")
+        return "SKIPPED"
+    if core_lib_path() is None:
+        print("    !! cpp wrapper suite SKIPPED (core lib not built)")
+        return "SKIPPED"
+    print("==> cpp wrapper: cmake build + smoke")
+    build_dir = BUILD_OUT / "cpp-smoke"
+    try:
+        run(["cmake", "-S", str(WRAPPERS / "cpp"), "-B", str(build_dir),
+             f"-DKYLINLOGGER_LIB_DIR={CORE / 'target' / 'release'}"], env=env)
+        run(["cmake", "--build", str(build_dir), "--config", "Release"], env=env)
+        exe = build_dir / ("smoke.exe" if os.name == "nt" else "smoke")
+        if not exe.is_file():
+            exe = build_dir / "Release" / ("smoke.exe" if os.name == "nt" else "smoke")
+        run([str(exe)], env=env)
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    return "PASS"
+
+
+def cmd_test(args) -> None:
+    print(f"==> [{PRODUCT_TITLE}] test")
+    # The wrapper suites need the core release lib; build it if it is missing so
+    # a plain `test` is self-sufficient (and never reports a misleading SKIP).
+    if core_lib_path() is None and which("cargo"):
+        print("    info: core release lib missing — building it first")
+        run([cargo(), "build", "--release", "--manifest-path", str(CORE / "Cargo.toml")])
+    env = os.environ.copy()
+    lib = core_lib_path()
+    if lib:
+        env["KYLINLOGGER_LIB"] = str(lib)
+    else:
+        print("    !! core lib unavailable — wrapper suites will SKIP")
+
+    suites = {
+        "core": _run_core_tests,
+        "py": _run_python_wrapper,
+        "rust": _run_rust_wrapper,
+        "cpp": _run_cpp_wrapper,
+    }
+    results: dict[str, str] = {}
+    for name, fn in suites.items():
+        results[name] = fn(env)
+
+    print("==> conformance matrix")
+    for name in suites:
+        print(f"    {name:<7} {results[name]}")
+
+    required = [s.strip() for s in (args.require or "").split(",") if s.strip()]
+    missing = [n for n in required if results.get(n) != "PASS"]
+    failed = [n for n, r in results.items() if r.startswith("FAIL")]
+    if missing or failed:
+        if missing:
+            print(f"error: required suite(s) did not pass: {', '.join(missing)}")
+        if failed:
+            print("error: suite(s) FAILED: " + ", ".join(failed))
+        sys.exit(1)
+    print("==> quality gate PASSED (all executed suites green)")
+
+
+# ---------------------------------------------------------------------------
+# clean
+# ---------------------------------------------------------------------------
+def cmd_clean(args) -> None:
+    print(f"==> [{PRODUCT_TITLE}] clean")
+    targets = [
+        CORE / "target",
+        WRAPPERS / "rust" / "target",
+        BUILD_OUT,
+    ]
+    if args.all:
+        targets += [DIST, REPO_ROOT / "vendor"]
+    for t in targets:
+        if t.exists():
+            print(f"    - {t}")
+            shutil.rmtree(t, ignore_errors=True)
+    print("==> clean complete" + (" (all)" if args.all else ""))
+
+
+# ---------------------------------------------------------------------------
+# package
+# ---------------------------------------------------------------------------
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cmd_package(args) -> None:
+    print(f"==> [{PRODUCT_TITLE}] package (release-shaped)")
+    run([cargo(), "build", "--release", "--manifest-path", str(CORE / "Cargo.toml")])
+    lib = core_lib_path(release=True)
+    if lib is None:
+        die("core release library not found after build")
+
+    ver = version()
+    tag = resolve_tag(getattr(args, "version", None), ver)  # v-prefixed asset name (SSoT §5)
+    plat = host_platform()
+    os_s, arch = os_slug(), arch_slug()
+    stage = BUILD_OUT / f"{PRODUCT}-{tag}-{plat}"
+    if stage.exists():
+        shutil.rmtree(stage)
+    libdir = stage / "lib" / os_s / arch
+    libdir.mkdir(parents=True)
+
+    # core lib + header
+    shutil.copy2(lib, libdir / lib.name)
+    if INCLUDE.is_dir():
+        shutil.copytree(INCLUDE, stage / "include")
+    for extra in ("LICENSE", "README.md"):
+        src = REPO_ROOT / extra
+        if src.is_file():
+            shutil.copy2(src, stage / extra)
+
+    # manifest (§5): { product, version, platforms[], files[{path, sha256}] }
+    files = []
+    for p in sorted(stage.rglob("*")):
+        if p.is_file():
+            files.append({"path": str(p.relative_to(stage)).replace("\\", "/"), "sha256": _sha256(p)})
+    manifest = {"product": PRODUCT, "version": tag, "platforms": [plat], "files": files}
+    (stage / f"{PRODUCT}.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    PACKAGES_OUT.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        archive = PACKAGES_OUT / f"{PRODUCT}-{tag}-{plat}.zip"
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(stage.rglob("*")):
+                if p.is_file():
+                    zf.write(p, p.relative_to(stage))
+    else:
+        archive = PACKAGES_OUT / f"{PRODUCT}-{tag}-{plat}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tf:
+            for p in sorted(stage.rglob("*")):
+                tf.add(p, arcname=p.relative_to(stage))
+    digest = _sha256(archive)
+    (archive.with_name(archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n")
+    print(f"==> package: {archive} ({archive.stat().st_size:,} bytes)")
+    print(f"    layout: lib/{os_s}/{arch}/ + include/ + {PRODUCT}.json")
+
+
+# ---------------------------------------------------------------------------
+# publish
+# ---------------------------------------------------------------------------
+def _kylinartifacts_tooling() -> tuple[Path, bool]:
+    """Resolve the KylinArtifacts tooling. Returns (path, is_temp_clone)."""
+    ka = os.environ.get("KA_DIR")
+    if ka and (Path(ka) / "scripts" / "kyart.py").is_file():
+        return Path(ka), False
+    opc = os.environ.get("KYLIN_OPC_DIR")
+    if opc:
+        cand = Path(os.path.expanduser(opc)) / "KylinArtifacts"
+        if (cand / "scripts" / "kyart.py").is_file():
+            return cand, False
+    import tempfile
+    clone = Path(tempfile.mkdtemp(prefix="kylinartifacts-tooling-")) / "KylinArtifacts"
+    print(f"==> cloning KylinArtifacts tooling into {clone}")
+    run(["git", "clone", "--depth", "1", GITEE_KYLINARTIFACTS, str(clone)])
+    return clone, True
+
+
+def cmd_publish(args) -> None:
+    tag = (args.version or "").strip()
+    if not tag:
+        die("publish requires --version (e.g. v0.1.0)")
+    semver = tag[1:] if tag.startswith("v") else tag
+    plat = host_platform()
+    # Bind the artifact to the requested version — never publish a stale build.
+    prefix = f"{PRODUCT}-v{semver}-{plat}"
+    arts = [p for p in sorted(PACKAGES_OUT.glob(f"{prefix}.*")) if p.suffix in (".gz", ".zip")]
+    if not arts:
+        die(f"no {prefix}.* in {PACKAGES_OUT} — run `scripts/build-script package` first.")
+    token = os.environ.get("GITEE_RELEASE_TOKEN")
+    if not token:
+        die("GITEE_RELEASE_TOKEN env is required to publish to KylinArtifacts.")
+    tooling, is_temp = _kylinartifacts_tooling()
+    kyart = tooling / "scripts" / "kyart.py"
+    # The token-bearing URL is passed to kyart but NEVER printed (run() redacts).
+    manifest_repo = f"https://oauth2:{token}@gitee.com/KylinLab/KylinArtifacts.git"
+    release_type = "non-official" if re.search(r"-rc\d+$", tag) else "official"
+    try:
+        for art in arts:
+            cmd = [sys.executable, str(kyart), "publish",
+                   "--kylinartifacts-dir", str(tooling),
+                   "--product", PRODUCT, "--version", tag, "--platform", plat,
+                   "--file", str(art), "--manifest-repo", manifest_repo,
+                   "--notes", args.notes or f"{PRODUCT_TITLE} {tag} for {plat}"]
+            if release_type == "non-official":
+                cmd += ["--release-type", "non-official"]
+            run(cmd, env=os.environ.copy())
+    finally:
+        if is_temp:
+            shutil.rmtree(tooling.parent, ignore_errors=True)
+    print(f"==> publish complete: {PRODUCT_TITLE} {tag} ({release_type})")
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def print_matrix() -> None:
+    print(f"Product:  {PRODUCT_TITLE} ({PRODUCT}) {version()}")
+    print("Architecture (SSoT §2): core (Rust) + C ABI + thin wrappers")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="build-script", description="Single KylinLogger build engine.")
+    p.add_argument("--list", action="store_true", help="show the matrix and exit")
+    sub = p.add_subparsers(dest="cmd")
+
+    c = sub.add_parser("build", help="build the Rust core")
+    c.add_argument("--release", action="store_true", help="optimized build (default: debug)")
+    c.set_defaults(fn=cmd_build)
+
+    c = sub.add_parser("test", help="core tests + wrapper smokes")
+    c.add_argument("--require", default="", help="comma list that MUST pass (core,py,rust,cpp)")
+    c.set_defaults(fn=cmd_test)
+
+    c = sub.add_parser("clean", help="remove build output")
+    c.add_argument("--all", action="store_true", help="also remove dist/ and vendor/")
+    c.set_defaults(fn=cmd_clean)
+
+    c = sub.add_parser("package", help="build + stage the release-shaped artifact")
+    c.add_argument("--version", default=None,
+                   help="asset version tag (e.g. v0.1.0-rc1); default v<manifest>")
+    c.set_defaults(fn=cmd_package)
+
+    c = sub.add_parser("publish", help="publish the artifact to KylinArtifacts")
+    c.add_argument("--version", required=True, help="full v-prefixed tag, e.g. v0.1.0")
+    c.add_argument("--notes", default="", help="release notes")
+    c.set_defaults(fn=cmd_publish)
+
+    args = p.parse_args()
+    if args.list:
+        print_matrix()
+        return
+    if not getattr(args, "fn", None):
+        p.print_help()
+        sys.exit(1)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

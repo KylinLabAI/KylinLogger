@@ -1,27 +1,16 @@
-# ci.yml — INTERNAL TEST ENV (Stage J, J-0) — KylinLogger SDK
+# ci.yml — INTERNAL TEST ENV — KylinLogger SDK
 #
-# Tag separation (critical — per app-ci-workflow-creator skill):
-#   - vX.Y.Z-rcN tags (pre-release) -> quality gate + build test packages ->
-#                     KylinArtifacts (internal QA channel, THIS file)
-#   - v* tags (no -rc) -> official release via release.yml (Stage K) — NEVER here
+# Tag separation:
+#   - vX.Y.Z-rcN (pre-release) -> quality gate + internal test package ->
+#     KylinArtifacts (internal QA channel, THIS file)
+#   - v* (no -rc)             -> official release via release.yml — NEVER here
 #
-# KylinLogger is an SDK (project_form: sdk) shipping TEN language adapters:
-#   ts, python, jslite, go, rust, dart, cpp, kotlin, swift, java.
-# All are platform-independent (built once with --platform any). SwiftPM needs
-# macOS, so the Swift conformance gate runs on macos-latest while the other nine
-# run on ubuntu-latest. The `test` quality gate runs every adapter's conformance
-# suite (the KylinMask one-way binary dependency is provisioned per runner).
+# Architecture (SSoT kylin-sdk-architecture.md §2): ONE Rust core (core/) + a C
+# ABI (include/kylinlogger.h) + thin glue wrappers (wrappers/<lang>/). The single
+# build engine is `scripts/build-script` (§5/§6) — this workflow only orchestrates.
 #
-# Single build entry point (ScriptContract §0 / app-release-build-script-creator):
-#   `scripts/build.py` owns build / test / clean / package / publish.
-#   - The tag == both-manifest version gate and the type/static checks live
-#     INSIDE that script (build/test/package/publish run with --strict), so there
-#     is deliberately NO separate check-version / lint job here.
-#   - KylinMask is the one-way dependency consumed as its published BINARY
-#     package from KylinArtifacts; it is provisioned by `tools/build.py
-#     kylinmask-pull` (its REST/asset logic is out of contract scope and is not
-#     ported into scripts/build.py).
-
+# Suites expand as wrappers land (migration plan §11.2). `--require` makes the
+# listed suites fatal so a missing toolchain can never masquerade as a pass.
 name: CI — Internal Test Environment
 
 on:
@@ -37,152 +26,63 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SCRIPT: scripts/build.py   # in-repo contract entry point (local + CI single entry)
+  SCRIPT: scripts/build-script   # the single build engine (SSoT §5/§6)
 
 jobs:
   # ------------------------------------------------------------------
-  # Quality gate — unit + cross-language conformance on the 3-OS matrix.
-  # The version/tag gate and type-checks run INSIDE the script (build/test
-  # with --strict): there is no separate check-version/lint job (contract
-  # has no `lint` subcommand — do not invent one). KylinMask is provisioned
-  # per runner from its published binary package into the vendor cache.
+  # Quality gate — core unit tests + every implemented wrapper smoke test
+  # against the REAL core binary. A missing toolchain SKIPs loudly.
   # ------------------------------------------------------------------
-  test-unix:
-    name: Tests (unix — 9 adapters)
+  test:
+    name: Quality gate (core + wrappers)
     if: contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.21'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: dart-lang/setup-dart@v1
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - name: Install toolchains (cmake for cpp, Gradle for kotlin)
-        run: |
-          sudo apt-get update -y && sudo apt-get install -y cmake
-          curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-8.10.1-bin.zip"
-          unzip -o /tmp/gradle.zip -d "$RUNNER_TEMP/gradle"
-          echo "$RUNNER_TEMP/gradle/gradle-8.10.1/bin" >> "$GITHUB_PATH"
-      - name: Provision KylinMask binary package (one-way dependency)
-        env:
-          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        run: python3 tools/build.py kylinmask-pull
-      - name: Run tests (unit + conformance) — script-owned, --strict gate
-        run: python3 "$SCRIPT" test --lang node,python,jslite,go,rust,dart,cpp,kotlin,java --platform any --version "${{ github.ref_name }}" --strict
-
-  test-swift:
-    name: Tests (swift — macOS)
-    if: contains(github.ref_name, '-rc')
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Provision KylinMask binary package (one-way dependency)
-        env:
-          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        run: python3 tools/build.py kylinmask-pull
-      - name: Run Swift conformance — script-owned, --strict gate
-        run: python3 "$SCRIPT" test --lang swift --platform any --version "${{ github.ref_name }}" --strict
+      - name: Install C toolchain (cpp wrapper suite)
+        run: sudo apt-get update -y && sudo apt-get install -y cmake g++
+      - name: Test (core + python/rust/cpp wrappers)
+        run: python3 "$SCRIPT" test --require core,py,rust,cpp
 
   # ------------------------------------------------------------------
-  # Test packages — build the release-shaped packages (single `any` platform,
-  # both bindings platform-independent) and stage them in build/dist/.
+  # Test packages — build the release-shaped artifact and stage it in
+  # dist/packages/ (SSoT §5 layout: lib/<os>/<arch>/ + include/ + manifest).
   # ------------------------------------------------------------------
   build-test-package:
-    name: Build test packages (unix — 9 adapters)
+    name: Build test package
     if: contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: npm
-          cache-dependency-path: adapters/ts/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.21'
       - uses: dtolnay/rust-toolchain@stable
-      - uses: dart-lang/setup-dart@v1
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - name: Install toolchains (cmake for cpp, Gradle for kotlin)
-        run: |
-          sudo apt-get update -y && sudo apt-get install -y cmake
-          curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-8.10.1-bin.zip"
-          unzip -o /tmp/gradle.zip -d "$RUNNER_TEMP/gradle"
-          echo "$RUNNER_TEMP/gradle/gradle-8.10.1/bin" >> "$GITHUB_PATH"
-      - name: Provision KylinMask binary package (one-way dependency)
-        env:
-          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        run: python3 tools/build.py kylinmask-pull
-      - name: Build + package (--strict is MANDATORY in CI)
-        run: |
-          python3 "$SCRIPT" build --lang node,python,jslite,go,rust,dart,cpp,kotlin,java --platform any --version "${{ github.ref_name }}" --strict
-          python3 "$SCRIPT" package --lang node,python,jslite,go,rust,dart,cpp,kotlin,java --platform any --version "${{ github.ref_name }}" --strict
+      - name: Build + package (release-shaped)
+        run: python3 "$SCRIPT" package --version "${{ github.ref_name }}"
       - name: Debug list artifacts
-        run: ls -l build/dist/
+        run: ls -l dist/packages/
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinlogger-unix
-          path: build/dist/*
-          retention-days: 1
-          if-no-files-found: error
-
-  build-test-package-swift:
-    name: Build test packages (swift — macOS)
-    if: contains(github.ref_name, '-rc')
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Provision KylinMask binary package (one-way dependency)
-        env:
-          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        run: python3 tools/build.py kylinmask-pull
-      - name: Build + package Swift (--strict is MANDATORY in CI)
-        run: |
-          python3 "$SCRIPT" build --lang swift --platform any --version "${{ github.ref_name }}" --strict
-          python3 "$SCRIPT" package --lang swift --platform any --version "${{ github.ref_name }}" --strict
-      - name: Debug list artifacts
-        run: ls -l build/dist/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kylinlogger-swift
-          path: build/dist/kylinlogger-*-swift-any.*
+          name: kylinlogger-core
+          path: dist/packages/*
           retention-days: 1
           if-no-files-found: error
 
   # ------------------------------------------------------------------
   # Publish test packages to KylinArtifacts (internal QA channel).
-  # NEVER a GitHub release on the source repo, NEVER a Gitee release
-  # mirror. QA pulls via `kyart pull`.
+  # NEVER a GitHub release on the source repo.
   # ------------------------------------------------------------------
   publish-test-package:
-    name: Publish internal test packages (KylinArtifacts)
-    needs: [build-test-package, build-test-package-swift]
+    name: Publish internal test package (KylinArtifacts)
+    needs: [build-test-package]
     if: contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      # build-script resolves the kyart CLI from KA_DIR (else KYLIN_OPC_DIR, else a Gitee clone).
+      KA_DIR: ${{ runner.temp }}/KylinArtifacts
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -190,23 +90,18 @@ jobs:
         with:
           python-version: '3.11'
       - name: Checkout KylinArtifacts tooling (kyart CLI)
-        # Cloned OUTSIDE the source worktree ($RUNNER_TEMP) so it never pollutes
-        # build/dist/ nor the git status. `kyart` is NOT a package-manager install.
         run: |
           git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KYLINARTIFACTS_DIR"
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "$KA_DIR"
         env:
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
-          KYLINARTIFACTS_DIR: ${{ runner.temp }}/KylinArtifacts
       - uses: actions/download-artifact@v4
         with:
           pattern: kylinlogger-*
           merge-multiple: true
-          path: build/dist/
+          path: dist/packages/
       - name: Debug list artifacts
-        run: ls -l build/dist/
+        run: ls -l dist/packages/
       - name: Publish to KylinArtifacts (internal QA channel)
-        env:
-          KYLINARTIFACTS_DIR: ${{ runner.temp }}/KylinArtifacts
-        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict
+        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}"

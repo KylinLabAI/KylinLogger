@@ -1,0 +1,25 @@
+[package]
+name = "kylinlogger-core"
+version = "0.1.0"
+edition = "2021"
+description = "KylinLogger core — the single implementation (SSoT kylin-sdk-architecture §2). All business logic lives here; every language wrapper is thin glue over the C ABI in include/kylinlogger.h. Redaction is delegated to the KylinMask core (binary, C ABI)."
+license = "Apache-2.0"
+repository = "https://gitee.com/KylinLab/KylinLogger"
+keywords = ["logging", "trace", "redaction", "kylin"]
+categories = ["development-tools::debugging"]
+
+[lib]
+# SSoT §2: the core ships cdylib (dynamic) + staticlib (static) + rlib; the C
+# header (include/kylinlogger.h) is the stable boundary every wrapper depends on.
+name = "kylinlogger"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# One-way dependency (KylinLogger -> KylinMask): the sink dlopens the published
+# KylinMask cdylib (binary package from KylinArtifacts -> vendor cache) over the
+# stable C ABI — policy: consume libraries, never source. The lib path resolves
+# via KYLINMASK_LIB / KYLINMASK_DIR (exported by the build-script from the cache).
+libloading = "0.8"

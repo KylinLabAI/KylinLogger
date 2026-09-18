@@ -7,18 +7,18 @@ KylinLogger is an SDK (project_form: sdk) shipping two language packages:
     TS/Node adapter     -> adapters/ts      -> dist/packages/kylinlogger-<ver>.tgz
     Python adapter      -> adapters/python  -> dist/packages/kylinlogger-<ver>-py3-none-any.whl (+ .tar.gz)
 
-The CI workflows (.github/workflows/ci.yml / release.yml) are thin orchestrators:
-they call THIS script, one subcommand per job. Engineers run the exact same
-commands on a laptop, so a local build is byte-identical to what CI ships.
+DEPRECATED: the single local + CI build engine is now `scripts/build-script`
+(see scripts/README.md). This legacy engine serves the retiring `adapters/` and
+is NOT invoked by CI — `.github/workflows/*` call `scripts/build-script`.
 
-Subcommands (mirror the CI jobs):
+Subcommands (legacy, local-only):
     python tools/build.py kylinmask-pull                  # pull the KylinMask binary package (vendor cache)
-    python tools/build.py check-version --tag v0.1.0     # version gate (ci.yml + release.yml)
-    python tools/build.py lint                            # static checks (ci.yml lint)
-    python tools/build.py test                            # unit + conformance on the host (ci.yml test)
-    python tools/build.py package                         # build both packages (ci.yml build-test-package / release.yml build-*)
-    python tools/build.py e2e                             # install built packages + conformance smoke (ci.yml e2e-core)
-    python tools/build.py publish --version <v> --notes <n>  # publish to KylinArtifacts (ci.yml publish-test-package / release.yml publish-kylinartifacts)
+    python tools/build.py check-version --tag v0.1.0     # version gate
+    python tools/build.py lint                            # static checks
+    python tools/build.py test                            # unit + conformance on the host
+    python tools/build.py package                         # build both packages
+    python tools/build.py e2e                             # install built packages + conformance smoke
+    python tools/build.py publish --version <v> --notes <n>  # publish to KylinArtifacts
     python tools/build.py --list                          # show the target matrix
 
 Requirements:
@@ -29,7 +29,7 @@ Requirements:
       from KylinArtifacts (`kylinmask-pull`) into the gitignored vendor cache
       `vendor/kylinmask/` — never from a source checkout. `KYLINMASK_DIR` remains the dev
       escape hatch (e.g. for KylinMask development). When the package is absent the affected
-      suite is SKIPPED with a loud warning (CI provisions it via `kylinmask-pull`).
+      suite is SKIPPED with a loud warning (the local `kylinmask-pull` provisions it).
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ from pathlib import Path
 
 # =====================================================================
 # CONFIG — per repo (Step 4 of app-ci-workflow-creator). Values come from
-# Step 1 analysis; keep in sync with ci.yml / release.yml.
+# Step 1 analysis. (Legacy engine — CI now calls scripts/build-script.)
 # =====================================================================
 APP_NAME = "kylinlogger"              # artifact prefix (whitespace-free)
 APP_NAME_TITLE = "KylinLogger"        # display name (spaces allowed)
@@ -148,8 +148,8 @@ def kylinmask_dir() -> str:
     vendor cache, else ''.
 
     An empty result is NOT an error — every dependent suite then skips with a
-    loud warning. CI provisions the cache via `kylinmask-pull`, so this only
-    affects local runs that have not pulled yet.
+    loud warning. The cache is provisioned via the local `kylinmask-pull`, so
+    this only affects runs that have not pulled yet.
     """
     env_dir = os.environ.get("KYLINMASK_DIR")
     if env_dir:
@@ -342,7 +342,7 @@ def cmd_kylinmask_pull(args) -> None:
     except (subprocess.CalledProcessError, OSError) as exc:
         # Tooling unavailable (git clone/network failure, git not on PATH):
         # never hard-crash — preserve any previous cache and let the dependent
-        # suites skip loudly (CI's `test --require ts,python` still fails the gate).
+        # suites skip loudly (a local `test --require ts,python` can still gate).
         print(f"    !! KylinArtifacts tooling unavailable ({exc}) — previous vendor "
               f"cache (if any) preserved")
         return
@@ -451,7 +451,7 @@ def resolve_version_from_manifests() -> str:
 
 
 # =====================================================================
-# check-version — the mandatory version gate (ci.yml / release.yml verify-version)
+# check-version — the mandatory version gate (legacy local engine)
 # =====================================================================
 def cmd_check_version(args) -> None:
     tag = (args.tag or "").strip()
@@ -461,8 +461,7 @@ def cmd_check_version(args) -> None:
     if tag_ver.startswith("v"):
         tag_ver = tag_ver[1:]
     # Pre-release tags (v0.1.0-rc1) gate against the BASE version in the
-    # manifests — the -rcN suffix is a tag-level marker only (ci.yml triggers
-    # on v*-rc*, release.yml on v* excluding !v*-rc*).
+    # manifests — the -rcN suffix is a tag-level marker only.
     tag_ver = re.split(r"[-+]", tag_ver, maxsplit=1)[0]
     manifest_ver = resolve_version_from_manifests()
     print(f"==> tag:            {tag}")
@@ -478,7 +477,7 @@ def cmd_check_version(args) -> None:
 
 
 # =====================================================================
-# lint — static checks (ci.yml lint)
+# lint — static checks (legacy local engine)
 # =====================================================================
 def _ts_install() -> None:
     """Fresh CI checkouts have no node_modules — install before any TS tool use."""
@@ -495,7 +494,7 @@ def cmd_lint(args) -> None:
 
 
 # =====================================================================
-# test — unit + conformance on the host (ci.yml test, 3-OS matrix)
+# test — unit + conformance on the host (legacy local engine)
 # =====================================================================
 def _ts_suite_ready(kdir: str) -> bool:
     if not Path(kdir).is_dir():
@@ -817,7 +816,7 @@ def cmd_test(args) -> None:
 
 
 # =====================================================================
-# package — build both adapters' packages (ci.yml build-test-package / release.yml build-*)
+# package — build both adapters' packages (legacy local engine)
 # =====================================================================
 def _python_build_module(pybin: Path) -> None:
     """Ensure the `build` frontend is importable in the conformance venv.
@@ -867,7 +866,7 @@ def write_checksums(files: list[Path]) -> None:
 
 # =====================================================================
 # e2e — install the BUILT packages into clean envs and run a conformance
-# smoke against the real distributables (ci.yml e2e-core). This validates
+# smoke against the real distributables. This validates
 # the exact artifact QA installs — not a dev build.
 # =====================================================================
 _TS_SMOKE = r"""
@@ -978,7 +977,7 @@ def cmd_e2e(args) -> None:
 
 # =====================================================================
 # publish — publish packages to KylinArtifacts (internal QA channel for
-# ci.yml; official channel for release.yml). Mirrors the KylinMask release
+# legacy internal channel). Mirrors the KylinMask release
 # contract: product `kylinlogger`, npm tarball -> platform `any`, wheel ->
 # platform `py3-none` (wheel filenames are kept canonical for pip).
 # <version> is the FULL v-prefixed tag (v0.1.0-rc1), byte-identical to the
@@ -1056,7 +1055,7 @@ def cmd_publish(args) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="build.py",
-        description=f"Local build engine for {APP_NAME_TITLE} (mirrors ci.yml / release.yml).",
+        description=f"Legacy local build engine for {APP_NAME_TITLE} (superseded by scripts/build-script).",
     )
     p.add_argument("--list", action="store_true", help="show the matrix and exit")
     sub = p.add_subparsers(dest="cmd")
@@ -1106,7 +1105,7 @@ def print_matrix() -> None:
     print("Distribution: KylinArtifacts (product kylinlogger; tarball platform 'any', wheel 'py3-none')")
     print("Dependency:   KylinMask BINARY package (product kylinmask) — one-way, never the reverse.")
     print("              Provision via `python tools/build.py kylinmask-pull` -> vendor/kylinmask/")
-    print("CI parity:    ci.yml / release.yml call this script (one subcommand per job)")
+    print("Status:       LEGACY/local-only — CI calls scripts/build-script")
 
 
 def main() -> None:

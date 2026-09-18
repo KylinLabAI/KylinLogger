@@ -19,6 +19,14 @@ readlink -f docs/engineering   # -> .../kylin_app/draft/KylinLogger/docs/enginee
 readlink -f docs/production    # -> .../kylin_app/draft/KylinLogger/docs/production
 ```
 
+## Standards (authoritative)
+
+| Standard | Location | Role |
+|---|---|---|
+| Kylin SDK Architecture (SSoT) | `KylinLab.OPC/KylinAgents/knowledges/full-stack-software-engineer/SDKDevelopment/kylin-sdk-architecture.md` | the binding architecture for this SDK — core + C ABI + thin wrappers |
+| Unified Logging Contract | `KylinLab.OPC/KylinAgents/knowledges/engineering-architecture/Observability/unified-logging-contract.md` | the functional "what" (envelope §3.1, levels §2.1, trace §3.2, device_id §3.3, redaction §6.3, destinations §6.6/6.7, paths §12) |
+| Migration plan | `KylinLab.OPC/KylinLab.OPC.Engineering/KylinLogger/kylinlogger-migration-plan.md` | requirements + design + delivery for this repo |
+
 ## Repo Information
 
 - **SourceRepo**: https://gitee.com/KylinLab/kylin_app/tree/master/draft/KylinLogger/docs
