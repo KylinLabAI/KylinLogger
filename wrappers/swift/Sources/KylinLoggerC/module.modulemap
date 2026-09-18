@@ -1,0 +1,7 @@
+module KylinLoggerC {
+    // The core C ABI header, relative to this module map.
+    header "../../../../include/kylinlogger.h"
+    // The core library name (no lib prefix / extension).
+    link "kylinlogger"
+    export *
+}

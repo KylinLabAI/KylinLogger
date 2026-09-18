@@ -8,9 +8,19 @@ management. All behavior lives in [`../core`](../core) and is reached through
 
 | Wrapper | Binding mechanism | Status |
 |---|---|---|
-| [`python/`](python/) | `ctypes` (stdlib, zero-dependency) | ✅ implemented + smoke-green |
-| [`rust/`](rust/) | thin FFI crate (`libloading`; runtime binary load) | ✅ implemented + smoke-green |
-| [`cpp/`](cpp/) | header-only RAII + direct link to the C ABI | ✅ source provided (build skipped without a C/C++ toolchain) |
+| [`python/`](python/) | `ctypes` (stdlib, zero-dependency) | ✅ verified |
+| [`rust/`](rust/) | thin FFI crate (`libloading`; runtime binary load) | ✅ verified |
+| [`ts/`](ts/) | `koffi` (Node FFI, no compile) | ✅ verified |
+| [`dart/`](dart/) | `dart:ffi` | ✅ verified |
+| [`java/`](java/) | `java.lang.foreign` (FFM, JDK 21 preview) | ✅ verified |
+| [`cpp/`](cpp/) | header-only RAII + direct link to the C ABI | source (needs a C/C++ toolchain) |
+| [`go/`](go/) | `cgo` | source (needs a Go toolchain) |
+| [`kotlin/`](kotlin/) | Kotlin/JVM facade over the Java wrapper | source only (needs `kotlinc`) |
+| [`swift/`](swift/) | C interop (SwiftPM `KylinLoggerC` module) | source only (needs Swift) |
+| [`jslite/`](jslite/) | — | **blocked**: needs a WASM core build (see its README) |
+
+> Directory names follow the repo's legacy naming: `ts` ≡ standard `wrappers/node`,
+> `jslite` ≡ standard `wrappers/js-lite`.
 
 ## Rules
 
@@ -24,18 +34,12 @@ management. All behavior lives in [`../core`](../core) and is reached through
 
 ## Testing
 
-Each wrapper ships a smoke test that exercises the **real** core binary:
+Each verified wrapper ships a smoke test that exercises the **real** core binary;
+run them all through the single engine:
 
 ```bash
-python wrappers/python/smoke.py                     # ctypes wrapper
-cargo run --example smoke --manifest-path wrappers/rust/Cargo.toml
+scripts/build-script test --require core,py,rust,ts,dart,java,cpp
 ```
 
-or run them all through the single engine:
-
-```bash
-scripts/build-script test --require py,rust
-```
-
-Remaining wrappers (ts, go, dart, swift, kotlin, java, jslite) follow the same
-pattern and are added wave-by-wave (see the migration plan).
+A wrapper whose toolchain is missing SKIPs **loudly** (never a silent pass);
+`--require` makes a chosen set fatal.

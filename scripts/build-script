@@ -59,9 +59,9 @@ def redact(s: str) -> str:
     return _SECRET_RE.sub(r"\1***\2", s)
 
 
-def run(cmd, cwd=REPO_ROOT, env=None, check=True):
+def run(cmd, cwd=REPO_ROOT, env=None, check=True, shell=False):
     print("    " + redact(" ".join(str(c) for c in cmd)))
-    return subprocess.run([str(c) for c in cmd], cwd=str(cwd), env=env, check=check)
+    return subprocess.run([str(c) for c in cmd], cwd=str(cwd), env=env, check=check, shell=shell)
 
 
 def which(name: str) -> str | None:
@@ -225,6 +225,107 @@ def _run_cpp_wrapper(env) -> str:
     return "PASS"
 
 
+def _run_ts_wrapper(env) -> str:
+    if not (which("node") and which("npm")):
+        print("    !! ts wrapper suite SKIPPED (node/npm not found)")
+        return "SKIPPED"
+    if core_lib_path() is None:
+        print("    !! ts wrapper suite SKIPPED (core lib not built)")
+        return "SKIPPED"
+    win = os.name == "nt"  # npm/node are .cmd shims on Windows -> need a shell
+    if not (WRAPPERS / "ts" / "node_modules").is_dir():
+        print("==> ts wrapper: npm install")
+        try:
+            run([which("npm"), "install", "--no-audit", "--no-fund", "--loglevel=error"],
+                cwd=WRAPPERS / "ts", env=env, shell=win)
+        except (subprocess.CalledProcessError, OSError):
+            print("    !! ts wrapper suite SKIPPED (npm install failed — offline?)")
+            return "SKIPPED"
+    print("==> ts wrapper: smoke (node smoke.mjs)")
+    try:
+        run([which("node"), "smoke.mjs"], cwd=WRAPPERS / "ts", env=env, shell=win)
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    except OSError as exc:
+        print(f"    !! ts wrapper suite SKIPPED ({exc})")
+        return "SKIPPED"
+    return "PASS"
+
+
+def _run_dart_wrapper(env) -> str:
+    if not which("dart"):
+        print("    !! dart wrapper suite SKIPPED (dart not found)")
+        return "SKIPPED"
+    if core_lib_path() is None:
+        print("    !! dart wrapper suite SKIPPED (core lib not built)")
+        return "SKIPPED"
+    try:
+        run([which("dart"), "pub", "get"], cwd=WRAPPERS / "dart", env=env, shell=os.name == "nt")
+        print("==> dart wrapper: smoke (dart run bin/smoke.dart)")
+        run([which("dart"), "run", "bin/smoke.dart"], cwd=WRAPPERS / "dart", env=env, shell=os.name == "nt")
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    return "PASS"
+
+
+def _run_java_wrapper(env) -> str:
+    if not (which("javac") and which("java")):
+        print("    !! java wrapper suite SKIPPED (javac/java not found)")
+        return "SKIPPED"
+    if core_lib_path() is None:
+        print("    !! java wrapper suite SKIPPED (core lib not built)")
+        return "SKIPPED"
+    src = WRAPPERS / "java" / "src" / "main" / "java" / "ai" / "kylinlab" / "kylinlogger"
+    out = BUILD_OUT / "java-smoke"
+    try:
+        run([which("javac"), "--release", "21", "--enable-preview", "-d", str(out),
+             str(src / "KylinLogger.java"), str(src / "Smoke.java")], env=env)
+        print("==> java wrapper: smoke (java --enable-preview)")
+        run([which("java"), "--enable-preview", "--enable-native-access=ALL-UNNAMED",
+             "-cp", str(out), "ai.kylinlab.kylinlogger.Smoke"], env=env)
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    return "PASS"
+
+
+def _run_go_wrapper(env) -> str:
+    if not which("go"):
+        print("    !! go wrapper suite SKIPPED (go not found)")
+        return "SKIPPED"
+    if not any(which(c) for c in ("gcc", "clang", "cc", "cl")):
+        print("    !! go wrapper suite SKIPPED (cgo needs a C compiler — gcc/clang/cc/cl not found)")
+        return "SKIPPED"
+    if core_lib_path() is None:
+        print("    !! go wrapper suite SKIPPED (core lib not built)")
+        return "SKIPPED"
+    lib = core_lib_path()
+    genv = dict(env)
+    genv["CGO_CFLAGS"] = f"-I{INCLUDE}"
+    genv["CGO_LDFLAGS"] = f"-L{lib.parent} -lkylinlogger"
+    print("==> go wrapper: smoke (go run ./cmd/smoke)")
+    try:
+        run([which("go"), "run", "./cmd/smoke"], cwd=WRAPPERS / "go", env=genv)
+    except subprocess.CalledProcessError as exc:
+        return f"FAIL (exit {exc.returncode})"
+    return "PASS"
+
+
+def _run_kotlin_wrapper(env) -> str:
+    print("    !! kotlin wrapper suite SKIPPED (source-only: needs kotlinc + a smoke runner)")
+    return "SKIPPED"
+
+
+def _run_swift_wrapper(env) -> str:
+    print("    !! swift wrapper suite SKIPPED (source-only: needs Swift/SwiftPM — macOS/Linux — + a smoke runner)")
+    return "SKIPPED"
+
+
+def _run_jslite_wrapper(env) -> str:
+    print("    !! jslite wrapper suite SKIPPED (blocked: requires a WASM core build — "
+          "the core spawns a drain thread; see wrappers/jslite/README.md)")
+    return "SKIPPED"
+
+
 def cmd_test(args) -> None:
     print(f"==> [{PRODUCT_TITLE}] test")
     # The wrapper suites need the core release lib; build it if it is missing so
@@ -243,7 +344,14 @@ def cmd_test(args) -> None:
         "core": _run_core_tests,
         "py": _run_python_wrapper,
         "rust": _run_rust_wrapper,
+        "ts": _run_ts_wrapper,
+        "dart": _run_dart_wrapper,
+        "java": _run_java_wrapper,
         "cpp": _run_cpp_wrapper,
+        "go": _run_go_wrapper,
+        "kotlin": _run_kotlin_wrapper,
+        "swift": _run_swift_wrapper,
+        "jslite": _run_jslite_wrapper,
     }
     results: dict[str, str] = {}
     for name, fn in suites.items():
@@ -416,7 +524,8 @@ def main() -> None:
     c.set_defaults(fn=cmd_build)
 
     c = sub.add_parser("test", help="core tests + wrapper smokes")
-    c.add_argument("--require", default="", help="comma list that MUST pass (core,py,rust,cpp)")
+    c.add_argument("--require", default="",
+                   help="comma list that MUST pass (core,py,rust,ts,dart,java,cpp,go,kotlin,swift,jslite)")
     c.set_defaults(fn=cmd_test)
 
     c = sub.add_parser("clean", help="remove build output")

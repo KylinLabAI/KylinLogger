@@ -1,0 +1,24 @@
+{
+  "name": "kylinlogger",
+  "version": "0.1.0",
+  "description": "KylinLogger thin Node wrapper (koffi glue over the core C ABI; no business logic).",
+  "type": "module",
+  "main": "src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "src/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "koffi": "^2.9.0"
+  },
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://gitee.com/KylinLab/KylinLogger"
+}

@@ -43,10 +43,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: dart-lang/setup-dart@v1
       - name: Install C toolchain (cpp wrapper suite)
         run: sudo apt-get update -y && sudo apt-get install -y cmake g++
-      - name: Test (core + python/rust/cpp wrappers)
-        run: python3 "$SCRIPT" test --require core,py,rust,cpp
+      - name: Test (core + wrappers)
+        run: python3 "$SCRIPT" test --require core,py,rust,ts,dart,java,cpp
 
   # ------------------------------------------------------------------
   # Test packages — build the release-shaped artifact and stage it in

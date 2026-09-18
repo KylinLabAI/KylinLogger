@@ -1,0 +1,4 @@
+# Dart tooling output (machine-specific absolute paths in package_config.json)
+.dart_tool/
+# Library package: do not commit a lockfile
+pubspec.lock

@@ -98,7 +98,7 @@ core/             the SINGLE implementation (Rust): envelope, level-gate,
 
 - `core/` — the single Rust implementation (see [`core/README.md`](core/README.md))
 - `include/kylinlogger.h` — the stable C ABI every wrapper depends on
-- `wrappers/` — thin per-language bindings (python ✅, rust ✅, cpp ✅; more wave-by-wave — see [`wrappers/README.md`](wrappers/README.md))
+- `wrappers/` — thin per-language bindings (python, rust, ts, dart, java ✅ verified; cpp/go/kotlin/swift source-only; jslite blocked — see [`wrappers/README.md`](wrappers/README.md))
 - `scripts/build-script` — the **single** build engine (`build`/`test`/`clean`/`package`/`publish`)
 - `test/` — centralized conformance suite (canonical fixtures + runners)
 - `vendor/kylinmask/` — gitignored cache of the published KylinMask **binary packages** from KylinArtifacts (node_modules analogy — never source, never committed)
@@ -134,7 +134,7 @@ scripts/build-script build --release
 # Core tests + every wrapper smoke against the REAL core binary
 # (missing toolchains SKIP with a loud !! warning — never a silent pass)
 scripts/build-script test
-scripts/build-script test --require core,py,rust,cpp   # CI gate
+scripts/build-script test --require core,py,rust,ts,dart,java,cpp   # CI gate
 
 # Stage the release-shaped artifact: lib/<os>/<arch>/ + include/ + kylinlogger.json
 scripts/build-script package
