@@ -1,0 +1,128 @@
+---
+# ============================================================================
+# KylinLogger — Woodpecker PRE-RELEASE pipeline (internal-QA only)
+#
+# Single source of truth (SoT) chain (Compliance Control Flow):
+#   Knowledge → knowledges/full-stack-software-engineer/ReleaseAndDistribution
+#             → knowledges/qa-release-manager/DevOps/woodpecker-setup.md
+#             → knowledges/qa-release-manager/DevOps/woodpecker-bridge.md
+#   Skill    → agents/qa-release-manager/skills/app-ci-workflow-creator
+#   Project  → scripts/build.py  (the ONLY local + CI build entry point;
+#              CI = local, ScriptContract §0 — every call is what a dev runs)
+#
+# Trigger : ONLY tags shaped like vX.Y.Z-rcN (pre-release).
+# Product : kylinlogger — binary SDK, route ① → KylinArtifacts ONLY
+#           (NO <App>-SDK release repo, NO Gitee mirror — see release.yaml).
+#
+# Distribution model (from scripts/build.py _build_binding):
+#   - Each OS builds its native core  → kylinlogger-<v>-<platform>.tar.gz
+#   - The Linux row ALSO builds every platform-INDEPENDENT binding
+#     (-any thin wrappers that load the core at runtime) → kylinlogger-<v>-<lang>-any.tar.gz
+#   - Bindings are identical regardless of the host that built them, so one host builds them all.
+#   - macOS builds the darwin-only `swift` binding (swift-any).
+#
+# Cross-agent hand-off (woodpecker-bridge.md §2/§4):
+#   The three agents share a zero-credential LAN Samba share. Per-pipeline
+#   isolation via $CI_PIPELINE_NUMBER. The Linux agent RUNS ON the Woodpecker
+#   server, so the share is LOCAL at /srv/artifacts → use `cp` (no mount).
+#   macOS mounts it via `mount_smbfs`. Windows uses the UNC path directly with
+#   `robocopy` (no drive letter / `net use`). Each OS pushes build/dist/ to
+#   <share>/<pipeline>/<os>/build/dist/; the Linux hub gathers every OS's
+#   build/dist/ and runs `publish` ONCE. The build script derives release-type
+#   `non-official` from the -rc suffix — callers NEVER pass --release-type.
+#
+# Pinned architecture values come from woodpecker-setup.md §4 (do not edit
+# local agent labels; they are mandated by the fleet SoT):
+#   linux/amd64 · windows/amd64 · darwin/amd64
+# ============================================================================
+
+build-linux:
+  labels:
+    platform: linux/amd64
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    # Build the native core + every -any binding (they only need the C header;
+    # no native lib is embedded — see _build_binding). This row is also the
+    # one that produces all platform-independent language packages.
+    - python3 scripts/build.py build --platform linux-x64 --lang "rust,python,node,cpp,dart,kotlin,go" --version "$CI_COMMIT_TAG" --allow-cross --strict
+    # Smoke + conformance gate (loads KYLINLOGGER_LIB from the core above).
+    - python3 scripts/build.py test --lang "rust,python,node,dart,kotlin,cpp,go" --version "$CI_COMMIT_TAG" --strict
+    # Collect version-stamped assets into the single delivery root build/dist/.
+    - python3 scripts/build.py package --platform linux-x64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    # Share is LOCAL on this Linux agent (/srv/artifacts) — just cp, no mount.
+    - mkdir -p /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/build
+    - cp -r build/dist /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/build/
+
+build-macos-arm64:
+  labels:
+    platform: darwin/amd64
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    # Provision darwin-arm64 core first (tests load KYLINLOGGER_LIB), then build
+    # the darwin-only `swift` binding on top of it.
+    - python3 scripts/build.py build --platform darwin-arm64 --lang "rust,swift" --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - python3 scripts/build.py test --lang "rust,python,node,dart,swift" --version "$CI_COMMIT_TAG" --strict
+    - python3 scripts/build.py package --platform darwin-arm64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    # Guest-mount the share, push build/dist/ (Samba bridge §4).
+    - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+    - rsync -a --prune-empty-dirs --include='*/' --include='build/dist/***' --exclude='*' ./ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos-arm64/
+    - umount /tmp/km-art || true
+
+build-macos-x64:
+  labels:
+    platform: darwin/amd64
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    # darwin-x64 only ships the native core (swift is built on arm64).
+    - python3 scripts/build.py build --platform darwin-x64 --lang "rust" --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - python3 scripts/build.py test --lang "rust,python,node,dart,swift" --version "$CI_COMMIT_TAG" --strict
+    - python3 scripts/build.py package --platform darwin-x64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+    - rsync -a --prune-empty-dirs --include='*/' --include='build/dist/***' --exclude='*' ./ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos-x64/
+    - umount /tmp/km-art || true
+
+build-windows:
+  labels:
+    platform: windows/amd64
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    - python scripts/build.py build --platform windows-x64 --lang "rust" --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - python scripts/build.py test --lang "rust,python,node,dart,kotlin" --version "%CI_COMMIT_TAG%" --strict
+    - python scripts/build.py package --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    # Windows: UNC path directly (Samba bridge §4 — no drive letter / net use).
+    # robocopy returns 1 on a successful copy (0 = nothing copied, >=8 = real
+    # error); guard so a successful copy does not fail the step.
+    - robocopy build\dist \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\build\dist /s /ndl /njh /njs & if errorlevel 8 exit /b 1
+
+publish-hub:
+  labels:
+    platform: linux/amd64
+  depends_on:
+    - build-linux
+    - build-macos-arm64
+    - build-macos-x64
+    - build-windows
+  environment:
+    KYLINARTIFACTS_PAT:
+      from_secret: kylinartifacts_pat
+    KYLINARTIFACTS_DIR:
+      from_secret: kylinartifacts_dir
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    # The share is local on this Linux hub (/srv/artifacts) — gather every OS's
+    # build/dist/ (no mount needed).
+    - mkdir -p build/dist
+    - rsync -a /srv/artifacts/"$CI_PIPELINE_NUMBER"/*/build/dist/ build/dist/
+    # Publish to KylinArtifacts as internal-QA. release-type `non-official` is
+    # derived from the -rc suffix by the build script (callers never pass it).
+    - python3 scripts/build.py publish --version "$CI_COMMIT_TAG" --allow-cross --strict
