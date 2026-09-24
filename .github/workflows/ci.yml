@@ -97,6 +97,30 @@ jobs:
           path: build/.cache
           key: build-cache-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/package-lock.json', '**/go.sum', '**/wrappers/dart/pubspec.lock') }}
           restore-keys: build-cache-${{ runner.os }}-
+      - name: Provision KylinArtifacts (kyart CLI)
+        # `kyart` is NOT a package-manager install (Engine term mapping). Mirror the
+        # publish job: clone the central repo OUTSIDE the worktree ($RUNNER_TEMP) and
+        # export KYLINARTIFACTS_DIR so the consumer wrapper resolves it. GitHub-hosted
+        # runners clone from GitHub (gitee can be unreachable here).
+        run: |
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (canonical kyart flow)
+        # One-way binary dependency (KylinLogger -> KylinMask): materialize the pinned
+        # package into vendor/kylinmask/ via `kyart install` BEFORE the smokes, so the
+        # redaction sink can load it. NON-frozen on purpose: this is a 3-platform matrix
+        # and a single committed `kylinartifacts.lock` records one host platform, so
+        # `kyart install --frozen` would reject the other two runners' platforms.
+        # Non-frozen `install` resolves each runner's own host arch and still verifies
+        # sha256 (fail-closed, built into kyart — no self-built checksum). Best-effort:
+        # when the binary host is unreachable the sink stays FAIL-CLOSED (values '***'),
+        # exactly like the local path — never a hard break, never a raw fallback.
+        shell: bash
+        run: python3 scripts/pull-kylinmask.py || echo "::warning::KylinMask pull failed — redaction stays FAIL-CLOSED (values '***')"
       - name: Test (core + bindings, script-owned)
         # `shell: bash` is REQUIRED on the windows row: pwsh would not expand
         # `"$SCRIPT"` and the command would run as `python3  test ...`.

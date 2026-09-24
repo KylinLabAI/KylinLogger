@@ -591,8 +591,13 @@ def _assert_producible(platform_slug):
 # the published binary package, never as source. KYLINMASK_DIR / KYLINMASK_LIB /
 # KYLINMASK_PROFILE is the env contract the core's redaction sink reads; when the
 # package is absent the sink stays FAIL-CLOSED (values masked to '***').
+#
+# The package is materialized by the canonical consumer flow — NOT by cloning the
+# KylinArtifacts git repo or hand-copying a binary. `kylinartifacts.json` declares
+# the pinned version (v0.1.0-rc1) and `scripts/pull-kylinmask.py` installs it via
+# `kyart` (artifact-cli) into `vendor/kylinmask/`, writing `kylinartifacts.lock`.
+# CI runs `python scripts/pull-kylinmask.py --frozen` before `build.py test`.
 KYLINMASK_PRODUCT = "kylinmask"
-KYLINMASK_REPO = "https://gitee.com/KylinLab/KylinArtifacts.git"
 KYLINMASK_VENDOR = REPO_ROOT / "vendor" / "kylinmask"
 KYLINMASK_LIB_NAMES = ("libkylinmask.dylib", "libkylinmask.so", "kylinmask.dll", "libkylinmask.dll")
 

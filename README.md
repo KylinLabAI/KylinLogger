@@ -104,10 +104,13 @@ Environment-driven, all keys optional:
 | `KYLIN_LOG_DIR` | unified per-OS path | log **root** override (a per-service subdir is appended) |
 | `KYLIN_TEST_MODE` | unset | redirect all writes to temp |
 
-KylinMask dependency (set automatically by the conformance tooling):
-`KYLINMASK_DIR` (binary package root; defaults to the gitignored
-`vendor/kylinmask/` cache), `KYLINMASK_LIB` (explicit native lib path),
-`KYLINMASK_PROFILE` (alternate `logger-v1.json`).
+KylinMask dependency (consumed as a published binary, never source):
+populate it with `python scripts/pull-kylinmask.py` (declares `kylinmask@v0.1.0-rc1`
+in `kylinartifacts.json`, installs via `kyart` into the gitignored `vendor/kylinmask/`
+cache, writes `kylinartifacts.lock`). The loader reads `KYLINMASK_DIR` (binary package
+root; defaults to `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native lib path),
+`KYLINMASK_PROFILE` (alternate `logger-v1.json`). When the package is absent, redaction
+stays FAIL-CLOSED (`***`).
 
 ## Development
 

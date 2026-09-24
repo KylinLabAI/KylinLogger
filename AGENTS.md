@@ -59,10 +59,13 @@ Rules:
 
 - Redaction is **always** delegated to KylinMask `logger-v1` — NEVER add a
   local deny-list or raw fallback anywhere in this repo. The core consumes
-  KylinMask **binary-only over its C ABI**; the profile is expected from the
+  KylinMask **binary-only over its C ABI**; the profile comes from the published
   KylinMask package (`configs/profiles/logger-v1.json`, via `KYLINMASK_DIR` /
-  `KYLINMASK_LIB` / `KYLINMASK_PROFILE`) — **not yet published**, so the sink is
-  **fail-closed** (`***`) until it is: never raw, never a source fallback.
+  `KYLINMASK_LIB` / `KYLINMASK_PROFILE`). Materialize it with the canonical
+  consumer flow — `python scripts/pull-kylinmask.py` (`kyart` install, pinned in
+  `kylinartifacts.json`) — **never** by cloning the KylinArtifacts git repo or
+  vendoring source. When the package is absent the sink is **fail-closed**
+  (`***`): never raw, never a source fallback.
 - Every wrapper depends **only** on `include/kylinlogger.h`; changing it is a
   breaking change requiring a major version bump.
 - The single build entry point is `scripts/build.py` (`build`/`test`/`clean`/

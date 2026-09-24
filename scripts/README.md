@@ -173,10 +173,20 @@ CI runs one native runner per OS and covers the whole production matrix from the
 ## KylinMask (one-way binary dependency)
 
 The core's redaction sink delegates to the **published KylinMask binary package** (`KYLINMASK_DIR` / `KYLINMASK_LIB` /
-`KYLINMASK_PROFILE`); it is never built from source here. `test` exports that env contract when a package is present
-(`vendor/kylinmask/` cache or `KYLINMASK_DIR`). When it is absent the suite prints a loud
-`!! KylinMask package absent — redaction stays FAIL-CLOSED` and continues: **never** a raw fallback, never a source
-checkout. There is deliberately no extra subcommand for this (the contract has exactly five).
+`KYLINMASK_PROFILE`); it is never built from source here. The package is consumed via the canonical KylinArtifacts
+consumer flow, **not** by cloning the KylinArtifacts git repo or hand-copying a binary:
+
+```bash
+# Declares kylinmask@v0.1.0-rc1 in kylinartifacts.json (committed) and installs it
+# into vendor/kylinmask/ via `kyart` (artifact-cli), writing kylinartifacts.lock.
+python scripts/pull-kylinmask.py            # dev
+python scripts/pull-kylinmask.py --frozen    # dev / single-platform CI (strict, lock-pinned)
+```
+
+`test`/`build` export that env contract when a package is present in `vendor/kylinmask/` (or `KYLINMASK_DIR`). When it
+is absent the suite prints a loud `!! KylinMask package absent — redaction stays FAIL-CLOSED` and continues: **never** a
+raw fallback, never a source checkout. There is deliberately no extra `build.py` subcommand for this — the contract has
+exactly five; consumption is a separate `kyart` step so `build`/`test` stay network-free (ScriptContract §5).
 
 ## Cross-language conformance
 
