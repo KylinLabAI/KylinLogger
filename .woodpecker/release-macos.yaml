@@ -1,0 +1,74 @@
+# .woodpecker/release-macos.yaml
+#
+# KylinLogger SDK — PUBLIC RELEASE (vX.Y.Z, no -rcN): the macOS BUILDER workflow.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
+# Sibling files (one workflow per file — see the notes at the top of release-verify.yaml):
+#   release-verify.yaml   linux/amd64    tag ↔ manifest gate (runs first)
+#   release-macos.yaml    (this file)    darwin/amd64
+#   release-windows.yaml  windows/amd64
+#   release-hub.yaml      linux/amd64    gather + publish (depends_on both builders)
+#
+# Unlike the ci-* track this workflow does NOT re-run the test suite: it is already green
+# from the matching vX.Y.Z-rcN pre-release run (the same decision .github/workflows/release.yml
+# takes). It builds and stages every deliverable the hub publishes.
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ────────────────
+# * image: the local backend EXECUTES `image` — it IS the step's shell (`bash` here).
+# * OS routing: the WORKFLOW-level `labels: { platform: darwin/amd64 }` map ONLY (the exact
+#   value this agent advertises); a step-level `platform:` key is not in the schema.
+# * This host owns darwin-arm64 + darwin-x64 and EVERY `-<language>-any` binding (the
+#   toolchains are here: cargo, python3, node/npm, dart, cmake+clang, JDK 21 + kotlinc, go,
+#   swift). A binding is platform-independent thin glue over the C ABI, so it is produced
+#   exactly once, on exactly one host (Rule 15).
+# * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook): `when.event: [tag, manual]`;
+#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). The -rc/official split is
+#   enforced TWICE: by the scheduling `when.evaluate` gate above (plain expr-lang over the
+#   pipeline variable NAMES) and by the in-script guard at the top of this step.
+# * Rule 0: every build/package step is ONE call to scripts/build.py.
+# * This workflow needs NO secret: it only builds and pushes to the guest Samba share.
+labels: { platform: darwin/amd64 }
+depends_on: [ release-verify ]
+when:
+  event: [ tag, manual ]
+  # when-level gate (inverse of the ci-* gate): an OFFICIAL vX.Y.Z run schedules ONLY the
+  # release-* files, so a pre-release never lists them at all. Plain expr-lang over the
+  # pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` breaks the config — there is no safe form (a plain name is
+  # substituted or emptied, and the doubled escape collapses to a literal token expr-lang rejects)
+  # — never write one there. Elsewhere only a MALFORMED sequence (a payload that is not a variable
+  # name) is fatal, anywhere in the file including comments, while a well-formed one is silently
+  # substituted — so the doubled form belongs in prose and the plain form only in the commands
+  # that deliberately resolve at parse time.
+  evaluate: 'not ((RELEASE_TAG + CI_COMMIT_TAG) contains "-rc")'
+steps:
+  # ─── macOS agent: both darwin cores + every -any binding ─────────────────────
+  - name: build-macos
+    image: bash
+    environment:
+      PRODUCT: kylinlogger
+      SCRIPT: scripts/build.py
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # release-* = OFFICIAL only; -rc pre-releases are delivered by the ci-* track, so this
+      # whole workflow is a no-op for them (exit 0).
+      - |
+        case "$${RELEASE_TAG}$${CI_COMMIT_TAG}" in
+          *-rc*) echo "pre-release $${RELEASE_TAG}: release-macos skipped (use the ci-* track)."; exit 0;;
+        esac
+      # KylinMask runtime dependency — best-effort (see ci-macos.yaml): absent ⇒ the
+      # redaction sink stays FAIL-CLOSED ('***'), never a raw fallback, never a failed build.
+      - "python3 scripts/pull-kylinmask.py || echo 'notice KylinMask not materialized - redaction stays FAIL-CLOSED (values ***)'"
+      # darwin-arm64: the native core PLUS every `-any` binding.
+      - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust,swift,python,node,cpp,dart,kotlin,go --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+      # darwin-x64: the core only.
+      - python3 "$SCRIPT" build --platform darwin-x64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - ls -l build/dist/
+      # push delivery staging to the zero-credential Samba bridge (guest mount). Drop a
+      # stale mount point first — /tmp survives between workflows on the local backend.
+      - umount /tmp/km-art 2>/dev/null || true
+      - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+      # the destination's multi-level parents must exist first (rsync 2.6.9 has no --mkpath)
+      - mkdir -p /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist
+      - rsync -a --prune-empty-dirs build/dist/ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/dist/
+      - umount /tmp/km-art || true

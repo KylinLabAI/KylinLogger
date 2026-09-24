@@ -1,0 +1,79 @@
+# .woodpecker/release-windows.yaml
+#
+# KylinLogger SDK — PUBLIC RELEASE (vX.Y.Z, no -rcN): the Windows BUILDER workflow.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
+# Sibling files (one workflow per file — see the notes at the top of release-verify.yaml):
+#   release-verify.yaml   linux/amd64    tag ↔ manifest gate (runs first)
+#   release-macos.yaml                  darwin/amd64
+#   release-windows.yaml  (this file)   windows/amd64
+#   release-hub.yaml      linux/amd64    gather + publish (depends_on both builders)
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ────────────────
+# * image: the local backend EXECUTES `image` — it IS the step's shell. Windows uses `cmd`.
+# * OS routing: the WORKFLOW-level `labels: { platform: windows/amd64 }` map ONLY.
+# * This host builds the Windows core and linux-x64 (inside WSL2); every
+#   `-<language>-any` binding is produced once by release-macos (one host per file, Rule 15).
+# * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook): `when.event: [tag, manual]`;
+#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). The -rc/official split is
+#   enforced TWICE: by the scheduling `when.evaluate` gate above (plain expr-lang over the
+#   pipeline variable NAMES) and by the in-script guard at the top of this step.
+# * Rule 0: every build/package step is ONE call to scripts/build.py.
+# * This workflow needs NO secret: it only builds and pushes to the guest Samba share.
+labels: { platform: windows/amd64 }
+depends_on: [ release-verify ]
+when:
+  event: [ tag, manual ]
+  # when-level gate (inverse of the ci-* gate): an OFFICIAL vX.Y.Z run schedules ONLY the
+  # release-* files, so a pre-release never lists them at all. Plain expr-lang over the
+  # pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` breaks the config — there is no safe form (a plain name is
+  # substituted or emptied, and the doubled escape collapses to a literal token expr-lang rejects)
+  # — never write one there. Elsewhere only a MALFORMED sequence (a payload that is not a variable
+  # name) is fatal, anywhere in the file including comments, while a well-formed one is silently
+  # substituted — so the doubled form belongs in prose and the plain form only in the commands
+  # that deliberately resolve at parse time.
+  evaluate: 'not ((RELEASE_TAG + CI_COMMIT_TAG) contains "-rc")'
+steps:
+  # ─── Windows agent: windows-x64 + linux-x64 (WSL2) ───────────────────────────
+  - name: build-windows
+    image: cmd
+    environment:
+      PRODUCT: kylinlogger
+      SCRIPT: scripts/build.py
+    commands:
+      - set "TAG=%RELEASE_TAG%"
+      - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
+      # release-* = OFFICIAL only. Batch-safe guard: bind the concatenation to ONE variable
+      # before `%VAR:str=%` (the `%A%%B%:str=%` form is a hard syntax error that aborts the
+      # step), keep the `if`s paren-free (`^&` inside `( )` is an escape, not a separator),
+      # and use the `x` sentinel to avoid `if ""==""`, which also errors.
+      - set "REL=x%RELEASE_TAG%%CI_COMMIT_TAG%"
+      - if not "%REL:-rc=%"=="%REL%" echo pre-release %RELEASE_TAG%%CI_COMMIT_TAG% - release-windows skipped, use the ci-* track
+      - if not "%REL:-rc=%"=="%REL%" exit /b 0
+      # KylinMask runtime dependency — best-effort, with the store checkout passed
+      # explicitly (see ci-windows.yaml: this agent's KYLIN_OPC_DIR is unusable on Windows).
+      - python scripts/pull-kylinmask.py --kylinartifacts-dir C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts || echo 'notice KylinMask not materialized - redaction stays FAIL-CLOSED (values ***)'
+      # Windows native core (cdylib + staticlib + the C header).
+      - python %SCRIPT% build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      # Linux (x64) inside WSL2 — a real Linux environment, so it is a NATIVE build. The
+      # Windows `cargo` step above already populated build/.cache/cargo inside this same
+      # checkout, so the Linux build needs no registry downloads (this LAN cannot reach
+      # crates.io). `wsl --cd "%CD%"` pins WSL's cwd to the checkout — never hardcode /mnt/…
+      - wsl --cd "%CD%" bash -lc "python3 %SCRIPT% build --platform linux-x64 --lang rust --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      - dir build\dist
+      # Bridge push. The UNC prefix is assembled from a variable ON PURPOSE — the rewrite
+      # happens BEFORE YAML parsing, in the pipeline builder: builder.go applies
+      # `metadata.EnvVarSubst` to the RAW file text (comments included), and drone/envsubst
+      # drops a backslash whose NEXT rune is a slash or another backslash, so a literal
+      # doubled-backslash prefix reaches the generated .cmd with ONE leading backslash and
+      # cmd resolves it as DRIVE-RELATIVE (robocopy "succeeds" into
+      # C:\192.168.3.158\artifacts\<n>\windows\dist; the hub then finds nothing and correctly
+      # refuses to publish). `%BS%%BS%` holds no backslash characters in the source at all.
+      # robocopy exit codes 0-7 are success (1 = files copied); only >= 8 is a real error.
+      # ONE line on purpose: the backend appends `if not %ERRORLEVEL% == 0 exit %ERRORLEVEL%`
+      # after EVERY command of a `cmd` step, so a bare robocopy returning 1 would abort the
+      # step before a separate guard could run.
+      - set "BS=\"
+      - set "UNC=%BS%%BS%192.168.3.158%BS%artifacts%BS%%CI_PIPELINE_NUMBER%%BS%windows%BS%dist"
+      - cmd /c "robocopy build\dist %UNC% /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
