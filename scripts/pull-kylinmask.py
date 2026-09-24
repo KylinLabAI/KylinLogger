@@ -111,11 +111,13 @@ def main():
 
     ensure_manifest(repo_root, PRODUCT, VERSION)
 
-    # `install` reads the committed kylinartifacts.json, pulls + links the pinned
-    # package into vendor/kylinmask/ (DEFAULT_LINK_DIR = "vendor"), and writes the
+    # `install` reads the committed kylinartifacts.json, resolves the runtime
+    # dependency CLOSURE (each package declares its own requirements in its
+    # in-package `<product>.json`), pulls + links it into vendor/, and writes the
     # lock. NON-frozen on purpose: a single committed lock records one host platform,
-    # so `--frozen` would reject the other CI runners' platforms. Non-frozen resolves
-    # each host's own arch and still verifies sha256 (fail-closed, built into kyart).
+    # so `--frozen` would link THAT platform's binary on every runner (a silently
+    # wrong arch rather than an error). Non-frozen resolves each host's own arch and
+    # still verifies sha256 (fail-closed, built into kyart).
     if args.frozen:
         cmd = [sys.executable, str(kyart), "install", "--frozen"]
     else:

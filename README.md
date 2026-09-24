@@ -112,6 +112,12 @@ root; defaults to `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native lib pat
 `KYLINMASK_PROFILE` (alternate `logger-v1.json`). When the package is absent, redaction
 stays FAIL-CLOSED (`***`).
 
+That is a **direct** declaration — `kylinartifacts.json` lists only what this repo uses
+directly. The published packages declare it for themselves as well: that declaration drives
+`dependencies` in each package's in-package `kylinlogger.json`, so a **downstream consumer
+declares only `kylinlogger`** and `kyart install` resolves the whole closure (linking
+`vendor/kylinmask` beside `vendor/kylinlogger`) — no hop has to be named by hand.
+
 ## Development
 
 The single build entry point is `scripts/build.py` (owned by the

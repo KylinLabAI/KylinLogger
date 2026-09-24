@@ -732,19 +732,69 @@ def _build_core(cargo_target, platform_slug, config):
     return lib
 
 
+def _declared_dependencies():
+    """This repo's own runtime requirements, in the shape a published package carries.
+
+    Read from `kylinartifacts.json` — the same declaration that drives local
+    consumption — and reduced to the REQUIREMENT form `{product, version}`. Consumer
+    placement keys (`platform` / `link` / `link_mode`) are the consumer's decision and
+    must NEVER travel inside the package (PackageConfig §6.6). An absent or malformed
+    file contributes nothing, so a repo that consumes no Kylin artifact declares none.
+    """
+    path = REPO_ROOT / "kylinartifacts.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return []
+    declared = data.get("dependencies") if isinstance(data, dict) else None
+    if not isinstance(declared, list):
+        return []
+    out = []
+    for dep in declared:
+        if not isinstance(dep, dict):
+            continue
+        name = dep.get("product")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        entry = {"product": name.strip()}
+        # A malformed / blank version is treated as "unpinned" rather than dropping
+        # the whole dependency: silently losing a runtime requirement from the
+        # published package would be worse than resolving the latest published one.
+        version = dep.get("version")
+        if isinstance(version, str) and version.strip():
+            entry["version"] = version.strip()
+        out.append(entry)
+    return out
+
+
 def _copy_metadata(stage, version, platform_slug):
-    """In-package structure (PackageConfig §6.1 / §6.2): LICENSE · README.md · <product>.json."""
+    """In-package metadata (PackageConfig §6.1 invariant 5 / §6.2 / §6.6).
+
+    The package root carries LICENSE · README.md · `<product>.json`. The manifest is
+    written LAST, so its per-file sha256 list covers every other staged file (and
+    excludes itself), and it declares this package's own RUNTIME dependencies — what
+    lets a consumer's `kyart install` resolve the whole dependency closure from its
+    top-level declaration alone. `platforms` is an array (the asset's own slug; a
+    binding passes `any`).
+    """
     for name in ("LICENSE", "README.md"):
         source = REPO_ROOT / name
         if source.is_file():
             shutil.copy2(str(source), str(stage / name))
     files = []
     for path in sorted(stage.rglob("*")):
-        if path.is_file() and path.name != PRODUCT + ".json":
-            files.append({"path": str(path.relative_to(stage)).replace("\\", "/"),
+        if path.is_file() and path.relative_to(stage).as_posix() != PRODUCT + ".json":
+            files.append({"path": path.relative_to(stage).as_posix(),
                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-    meta = {"product": PRODUCT, "version": version, "platform": platform_slug, "files": files}
-    (stage / (PRODUCT + ".json")).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    meta = {"product": PRODUCT, "version": version,
+            "platforms": [platform_slug], "files": files}
+    dependencies = _declared_dependencies()
+    if dependencies:
+        meta["dependencies"] = dependencies
+    (stage / (PRODUCT + ".json")).write_text(json.dumps(meta, indent=2) + "\n",
+                                             encoding="utf-8")
 
 
 def _tar_tree(source_dir, target_file):

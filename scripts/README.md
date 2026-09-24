@@ -81,6 +81,18 @@ kylinlogger-<version>-<language>-any.tar.gz          # a binding: wrappers/<name
 tokens `x64` / `arm64` only (never `amd64`). A staged file that already carries the canonical name is copied **verbatim**
 by `package`, so a binding is never renamed down to the App form.
 
+#### In-package metadata (`kylinlogger.json`, PackageConfig §6.1 / §6.6)
+
+Both assets carry a `kylinlogger.json` at the package root:
+`{ product, version, platforms[], files[{path, sha256}], dependencies[] }`. It is written **last**, so `files[]` covers
+every other staged file and excludes the manifest itself (`platforms` is an array; a binding passes `["any"]`).
+
+`dependencies` is the package's own **runtime** requirement list, sourced from this repo's `kylinartifacts.json` and
+reduced to `{product, version}`. The placement keys `platform` / `link` / `link_mode` are the CONSUMER's decision and
+never travel inside the package. KylinLogger declares `kylinmask` because the redaction sink loads it at runtime — so a
+consumer declares only `kylinlogger` and `kyart install` resolves the whole closure (linking `vendor/kylinmask` beside
+`vendor/kylinlogger`). A package with no runtime requirement omits the field.
+
 #### `--version` manifest resolution (ScriptContract §3.3)
 
 With `--version` omitted the script probes the repo's **own** manifests and takes the first compliant, `v`-normalized
