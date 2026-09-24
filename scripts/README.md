@@ -124,11 +124,29 @@ is delivery-ready. Collecting `bin`/`lib` would publish the intermediate `.dll` 
 #### `publish` environment (ScriptContract §2.5)
 
 `publish` is the ONLY network step and the ONLY publish endpoint; it attaches `--release-type` itself
-(`-rcN` ⇒ `non-official`) so callers never pass it (Engine §4.4). It parses `<product>` / `<version>` / `<platform>` out
-of EACH asset's own name (never from a `PRODUCT`-prefix filter) and drives
-`kyart publish --product <p> --version <v> --platform <plat> --file <asset>`. The KylinArtifacts CLI is resolved from
+(`-rcN` ⇒ `non-official`) so callers never pass it (Engine §4.4). It parses `<product>` / `<version>` / `<language>` /
+`<platform>` out of EACH asset's own name (never from a `PRODUCT`-prefix filter) and drives
+`kyart publish --product <p> --version <v> --platform <slot> --file <asset>`. The KylinArtifacts CLI is resolved from
 `KYLINARTIFACTS_DIR`, else `$KYLIN_OPC_DIR/KylinArtifacts`, else auto-provisioned into `build/.cache/kylinartifacts`
 — it is **not** a package-manager install. Missing CLI or missing assets ⇒ **hard failure**.
+
+#### `publish` slot (`--platform`) — composite for language bindings
+
+The store's `platform` field **is** the delivery slot, and it is also what the store derives the published asset name
+from: `<product>-<version>-<platform>.<ext>`. A language binding is therefore addressed by the **composite slug**
+`<language>-<platform>` (KylinArtifacts README: "SDK bindings use a composite slug"; its `publish.py: PLATFORM_RE`
+accepts `any` or a hyphenated slug; the sibling SDK's publish forwards the same remainder). So
+`kylinlogger-<v>-python-any.tar.gz` is published with `--platform python-any` and lands as
+`kylinlogger-<v>-python-any.tar.gz`, while a native core keeps its own slug (`darwin-arm64`, `linux-x64`, …).
+
+> Passing the bare `<platform>` (i.e. just `any`) for a binding collapses **every** language of one version onto ONE
+> store asset — the first pre-release published 8 bindings and the store kept only `kylinlogger-v0.1.0-rc1-any.tar.gz`,
+> silently losing 7 of them.
+
+**Known gap — the `c++` token.** The store's slot grammar (`[a-z0-9]+(-[a-z0-9]+)*`) cannot express `c++`, so that one
+binding is published under the bare `any` slot with a **loud warning** instead of inventing a `cpp-any` synonym (the
+`--lang` → token table forbids it). Resolve it either by extending the store's slot grammar or by shipping the
+header-only C++ wrapper inside the native core packages (the fleet's existing pattern).
 
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 

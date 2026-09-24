@@ -107,6 +107,13 @@ ASSET_NAME_RE = re.compile(
     r"(?P<ext>\.(?:tar\.)?[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)$"
 )
 
+# KylinArtifacts slot grammar (its `scripts/publish.py: PLATFORM_RE`): `any` or a
+# HYPHENATED slug of `[a-z0-9]+` tokens — `linux-x64` (os-arch) or a composite
+# `python-any` / `rust-linux-x64` (language/kind + os-arch). `publish` uses it to
+# decide whether a binding can be addressed by its contract slot, because the store
+# derives the published asset name FROM the slot.
+STORE_SLOT_RE = re.compile(r"[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*")
+
 # ScriptContract §3.3: with --version omitted the version is read from the repo's
 # OWN package manifest. Probing order matters — a repo can carry several manifests
 # (e.g. an Electron app vendoring a Python SDK), the first compliant hit wins.
@@ -1439,13 +1446,38 @@ def cmd_publish(args):
         # the asset's own name, never from a hardcoded PRODUCT constant.
         product = m.group("product")
         platform_slug = m.group("platform")
-        log("::group::%s (product=%s platform=%s)" % (asset.name, product, platform_slug))
+        language = m.group("language")
+        # The store's `platform` field IS the delivery slot, and an SDK language
+        # binding is addressed as a COMPOSITE slug `<language>-<platform>` — the
+        # store's own README says "SDK bindings use a composite slug", which is what
+        # makes the published asset name `<product>-<version>-<language>-<platform>.<ext>`
+        # (PackageConfig §2 / unified-build-publish-engine asset-naming table). The
+        # sibling SDK's publish forwards the same thing (everything after
+        # `<product>-<version>-`). Forwarding the bare `<platform>` instead collapses
+        # EVERY language of one version onto a single store asset: the first
+        # KylinLogger pre-release published 8 bindings and the store kept only
+        # `kylinlogger-v0.1.0-rc1-any.tar.gz` (7 languages silently lost).
+        slot = "%s-%s" % (language, platform_slug) if language else platform_slug
+        if not STORE_SLOT_RE.fullmatch(slot):
+            # The store's slot grammar cannot express every registered asset token:
+            # `cpp`'s token is `c++`, and `+` is not in the grammar. Fall back to the
+            # bare platform slot (still a valid, non-colliding slot for THIS repo,
+            # whose only `any` asset is the C++ binding) and say so LOUDLY — the
+            # alternatives are worse: `cpp-any` invents a synonym token the token
+            # table forbids, and failing here would drop a declared deliverable.
+            log("  WARNING: store slot '%s' is not expressible by the store's platform "
+                "grammar (language token '%s'); publishing under '%s' instead. Extend the "
+                "store grammar or ship this binding inside the native core packages "
+                "(the fleet's existing pattern for header-only C++ wrappers)."
+                % (slot, language, platform_slug))
+            slot = platform_slug
+        log("::group::%s (product=%s slot=%s)" % (asset.name, product, slot))
         # --release-type is attached HERE, never by the caller (Engine §4.4).
         run([sys.executable, str(kyart), "publish",
              "--kylinartifacts-dir", str(ka_dir),
              "--product", product,
              "--version", version,
-             "--platform", platform_slug,
+             "--platform", slot,
              "--file", str(asset),
              "--release-type", release_type])
         log("::endgroup::")
