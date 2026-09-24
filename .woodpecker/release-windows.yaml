@@ -51,7 +51,10 @@ steps:
       - if not "%REL:-rc=%"=="%REL%" exit /b 0
       # KylinMask runtime dependency — best-effort, with the store checkout passed
       # explicitly (see ci-windows.yaml: this agent's KYLIN_OPC_DIR is unusable on Windows).
-      - python scripts/pull-kylinmask.py --kylinartifacts-dir C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts || echo 'notice KylinMask not materialized - redaction stays FAIL-CLOSED (values ***)'
+      # Wrapped in a CHILD cmd so the local backend's auto-appended
+      # `if not %ERRORLEVEL% == 0 exit %ERRORLEVEL%` cannot abort the step: cmd's builtin
+      # `echo` does not clear %ERRORLEVEL% (see the long note in ci-windows.yaml).
+      - cmd /c "python scripts/pull-kylinmask.py --kylinartifacts-dir C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts || echo 'notice KylinMask not materialized - redaction stays FAIL-CLOSED (values ***)' & exit /b 0"
       # Windows native core (cdylib + staticlib + the C header).
       - python %SCRIPT% build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict

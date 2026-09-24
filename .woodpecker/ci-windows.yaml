@@ -64,7 +64,14 @@ steps:
       # unabbreviated `~/dev/KylinLab.OPC` (unusable on Windows), while the real checkout
       # lives at the path below (verified on the host). Absent ⇒ the redaction sink stays
       # FAIL-CLOSED ('***') — never a raw fallback, never a failed build.
-      - python scripts/pull-kylinmask.py --kylinartifacts-dir C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts || echo 'notice KylinMask not materialized - redaction stays FAIL-CLOSED (values ***)'
+      # Wrapped in a CHILD `cmd /c "… & exit /b 0"` on purpose: cmd's builtin `echo` does
+      # NOT clear %ERRORLEVEL%, so a bare `A || echo …` line would still leave the python
+      # exit code behind and the local backend's auto-appended
+      # `if not %ERRORLEVEL% == 0 exit %ERRORLEVEL%` (added after EVERY command) would abort
+      # the whole step right there — the step dies with no further output. The trailing
+      # `exit /b 0` ends the CHILD shell with 0, so the outer guard sees success. (Same
+      # class of trap as the robocopy line below.)
+      - cmd /c "python scripts/pull-kylinmask.py --kylinartifacts-dir C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts || echo 'notice KylinMask not materialized - redaction stays FAIL-CLOSED (values ***)' & exit /b 0"
       # smoke + conformance for every language this agent GENUINELY hosts — verified on the
       # host itself, never assumed from the GitHub matrix: rust (cargo), python (Python 3.14)
       # and the JVM binding (JDK 21 — `--lang kotlin` compiles/verifies the Java binding,
