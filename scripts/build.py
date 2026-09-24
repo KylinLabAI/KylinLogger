@@ -913,7 +913,8 @@ def _test_rust(root, platform_slug, config, version, strict=False):
         _skip("no Cargo.toml at %s (the Rust binding)" % wrapper, strict)
         return
     # Runtime-dlopen binding: the core binary is located through KYLINLOGGER_LIB.
-    # `--locked` because wrappers/rust/Cargo.lock is committed (3rdModule §0/§4).
+    # `--locked` requires the committed Cargo.lock (3rdModule §0/§4 — the lock file
+    # is committed, never gitignored, so CI can run `cargo ... --locked`).
     _run([_cargo(), "run", "--quiet", "--locked", "--example", "smoke",
           "--manifest-path", str(wrapper / "Cargo.toml")],
          env=dict(env, CARGO_TARGET_DIR=str(root / "cargo-wrapper"), CARGO_HOME=cargo_home))
@@ -1335,9 +1336,13 @@ def cmd_publish(args):
     if staged:
         log("  found %d staged asset(s) in build/dist — publishing without rebuild" % len(staged))
     else:
-        cmd_build(args)
-        cmd_package(args)
-        staged = list(DIST_ROOT.iterdir()) if DIST_ROOT.is_dir() else []
+        # ScriptContract §2.4: `package` output IS `publish` input. Publish must NOT
+        # silently rebuild — under CI a rebuild would build only the host-native
+        # platform and publish a truncated set while the run stays green. Require an
+        # explicit `package` (the CI publish job downloads artifacts into build/dist/
+        # before calling this). A local dev publishes with: build + package, then publish.
+        fail("build/dist/ holds no staged <product>-<version>-<platform>.<ext> asset for %s "
+             "— run `package` first (ScriptContract §2.4: package output IS publish input)" % version)
     version = resolve_version(args.version, args.strict)
     # PackageConfig §8 is the authoritative implementation: `--release-type` MUST
     # be derived with this exact test and the derivation must not be written twice

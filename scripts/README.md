@@ -25,7 +25,7 @@ only convert types, own the handle lifecycle, and map error codes.
 | `--platform` | `any` or `<os>-<arch>`; defaults to the **host-native** target when omitted — CI's `build`/`package` steps pin it explicitly, while `test` runs host-native and `publish` reads the already-staged `build/dist/`; anything outside the set errors directly, no silent downgrade | §3.2 |
 | `--version` | CI passes an exact v-prefixed version, strictly consistent with the source tag; when omitted, read the repo package manifest (a `dev` fallback is an anti-pattern) | §3.3 |
 | `--strict` | **required for CI**: missing toolchain = fatal; also makes the tag == manifest gate fatal; local best-effort (prints `skip [lang]`) | §3.4 |
-| `--allow-cross` | `build`/`package`/`publish` share the same semantics: open non-host-native targets within the Engine §3 matrix. **Never required for `--platform any`** (host-independent, nothing to cross-compile) | §3.2 |
+| `--allow-cross` | `build`/`package` open non-host-native targets within the Engine §3 matrix. **Never required for `--platform any`** (host-independent, nothing to cross-compile). `publish` only reads the already-staged `build/dist/` (no cross-compile), so it accepts `--allow-cross` but does not act on it | §3.2 |
 
 `--config {debug,release,relwithdebinfo,minsizerel}` (OutputFolder §3.3, default `release`) is a global option.
 Rust has no fine-grained configs, so only `debug` is unoptimized.

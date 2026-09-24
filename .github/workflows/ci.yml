@@ -101,7 +101,9 @@ jobs:
         # `kyart` is NOT a package-manager install (Engine term mapping). Mirror the
         # publish job: clone the central repo OUTSIDE the worktree ($RUNNER_TEMP) and
         # export KYLINARTIFACTS_DIR so the consumer wrapper resolves it. GitHub-hosted
-        # runners clone from GitHub (gitee can be unreachable here).
+        # runners clone from GitHub (gitee can be unreachable here). `shell: bash` is
+        # REQUIRED on the windows row: pwsh would not expand `$RUNNER_TEMP`/`$GITHUB_ENV`.
+        shell: bash
         run: |
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
           git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
@@ -246,6 +248,20 @@ jobs:
           path: build/.cache
           key: build-cache-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/package-lock.json', '**/go.sum', '**/wrappers/dart/pubspec.lock') }}
           restore-keys: build-cache-${{ runner.os }}-
+      - name: Verify version matches tag (fail fast)
+        # ScriptContract §3.3 / workflow-design-rules Rule 4: the single source of
+        # truth for version is the repo package manifest; CI enforces a tag == manifest
+        # version gate. This job runs ONLY on `v*-rc*` tags, so the gate REQUIRES `-rc`.
+        # NB: a `case` pattern is a GLOB, not a regex — the old `v[0-9]*(-rc[0-9]*)`
+        # form was invalid and never matched a real tag.
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            v[0-9]*-rc[0-9]*) : ;;
+            *) echo "::error::tag '$tag' does not match v<num>(.<num>)*-rc<num> (PackageConfig §1)"; exit 1 ;;
+          esac
+          echo "✓ version gate passed: $tag"
       - name: Build + package (--strict is MANDATORY in CI)
         shell: bash
         run: |
@@ -347,6 +363,7 @@ jobs:
       - name: Publish to KylinArtifacts (internal QA channel)
         # The script attaches --release-type itself from the `-rcN` suffix (the
         # caller NEVER passes it — Engine §4.4); `-rcN` IS the non-official
-        # selector, KylinArtifacts has no --channel flag. `--allow-cross` is passed
-        # on publish too (the rule is uniform across build/package/publish).
-        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --allow-cross --strict
+        # selector, KylinArtifacts has no --channel flag. `publish` only reads the
+        # already-staged `build/dist/` (no cross-compile), so it takes --version
+        # --strict only — `--allow-cross` is a no-op here and omitted.
+        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict
