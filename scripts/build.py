@@ -566,7 +566,11 @@ CONFORMANCE_FIXTURE = REPO_ROOT / "test" / "fixtures" / "conformance.json"
 LANG_BINDINGS = {
     "python": (("python", "python"),),
     "node": (("ts", "ts"),),        # --lang node -> asset token `ts`
-    "cpp": (("c++", "cpp"),),       # --lang cpp  -> asset token `c++`
+    # --lang cpp -> asset token `cplusplus`. NOT `c++`: the store's slot grammar is
+    # `any` or `[a-z0-9]+(-[a-z0-9]+)*`, and `+` cannot be expressed, so a `c++` asset
+    # silently collapses onto the bare `any` slot (every language overwriting ONE
+    # store asset). `cplusplus` is a legal slot, so the binding gets its own asset.
+    "cpp": (("cplusplus", "cpp"),),
     "go": (("go", "go"),),
     "swift": (("swift", "swift"),),
     "dart": (("dart", "dart"),),
