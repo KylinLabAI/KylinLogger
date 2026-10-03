@@ -41,6 +41,7 @@ steps:
     environment:
       PRODUCT: kylinlogger
       SCRIPT: scripts/build.py
+      OHOS_SDK_ROOT: 'C:\Users\kylin\dev-tools\ohos-sdk'
     commands:
       - set "TAG=%RELEASE_TAG%"
       - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
@@ -84,6 +85,12 @@ steps:
       - python %SCRIPT% test --lang rust,python,kotlin --version "%TAG%" --strict
       # Windows native core (cdylib + staticlib + the C header).
       - python %SCRIPT% build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
+      # ohos-arm64: the DevEco OHOS SDK is Windows-only, so this slice is built HERE
+      # (the macOS host has no OHOS sysroot). PREFERRED: the in-repo script derives
+      # CC/AR/LINKER from OHOS_SDK_ROOT (skill Rule 23.2).
+      - rustup target add aarch64-unknown-linux-ohos
+      - python %SCRIPT% build --platform ohos-arm64 --lang rust --version "%TAG%" --allow-cross --strict
+      - python %SCRIPT% package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
       - python %SCRIPT% package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # Linux (x64) is built HERE, inside WSL2 — a real Linux environment, so it is a NATIVE
       # build (no cross linker). Two agent-side facts make it work:

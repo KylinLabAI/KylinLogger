@@ -585,6 +585,12 @@ WRAPPER_IGNORE = ("node_modules", ".dart_tool", "target", "build", "__pycache__"
 # dies at argument time with a one-line reason instead of mid-build at a missing linker.
 PRODUCIBLE_SLUGS = (
     "any", "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64", "windows-x64",
+    # Mobile slices of the DEFAULT release matrix (Engine §3). Previously absent, which
+    # is why pre-releases shipped desktop-only: `_assert_producible` rejects any slug
+    # outside this set at ARGUMENT time, so ios/android/ohos could never be built.
+    # `linux-arm64` / `windows-arm64` stay OUT (org policy — valid slugs, never in the
+    # default matrix), and `wasm32` / `ios-sim-*` are build-time only.
+    "ios-arm64", "android-arm64", "ohos-arm64",
 )
 
 
