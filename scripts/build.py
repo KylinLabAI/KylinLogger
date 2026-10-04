@@ -17,6 +17,7 @@ Contract anchors (no restating of body, only pointers):
 import argparse
 import hashlib
 import json
+import lzma
 import os
 import platform as platform_mod
 import re
@@ -24,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zipfile
+import zlib
 from pathlib import Path
 
 PRODUCT = "kylinlogger"
@@ -107,12 +110,17 @@ ASSET_NAME_RE = re.compile(
     r"(?P<ext>\.(?:tar\.)?[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)$"
 )
 
-# KylinArtifacts slot grammar (its `scripts/publish.py: PLATFORM_RE`): `any` or a
-# HYPHENATED slug of `[a-z0-9]+` tokens — `linux-x64` (os-arch) or a composite
-# `python-any` / `rust-linux-x64` (language/kind + os-arch). `publish` uses it to
-# decide whether a binding can be addressed by its contract slot, because the store
-# derives the published asset name FROM the slot.
-STORE_SLOT_RE = re.compile(r"[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*")
+# KylinArtifacts slot grammar — kept BYTE-FAITHFUL to the store's own gate
+# `scripts/publish.py: is_valid_platform()`, which is
+# `plat == "any" or PLATFORM_RE.fullmatch(plat)` with
+# `PLATFORM_RE = [a-z0-9+]+-[a-z0-9]+(?:-[a-z0-9+]+)*`. Both alternatives matter:
+# `any` is accepted on its own (no hyphen), so a language-less platform-independent
+# package must not be reported inexpressible. `publish` uses this to decide whether a
+# binding can be addressed by its contract slot, because the store derives the
+# published asset name FROM the slot — a slot this regex rejects is a HARD FAILURE
+# (`publish` never rewrites a slot), because a rewritten bare `<platform>` is what
+# every language shares and would collapse them onto ONE store asset.
+STORE_SLOT_RE = re.compile(r"any|[a-z0-9+]+-[a-z0-9]+(?:-[a-z0-9+]+)*")
 
 # ScriptContract §3.3: with --version omitted the version is read from the repo's
 # OWN package manifest. Probing order matters — a repo can carry several manifests
@@ -248,7 +256,7 @@ def rmtree(path):
         log("  removed " + str(path))
 
 
-def run(cmd, cwd=None, check=True, env=None):
+def run(cmd, cwd=None, check=True, env=None, display=None):
     """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them.
 
     `env` is MERGED onto `os.environ` (never replaces it). Every OutputFolder §5
@@ -257,6 +265,10 @@ def run(cmd, cwd=None, check=True, env=None):
     `IPHONEOS_DEPLOYMENT_TARGET`, `LIBCLANG_PATH`, … — so a build step that
     cannot pass one is a build step that cannot redirect its toolchain output
     into `build/`, which is exactly the multi-root violation §9 forbids.
+
+    `display` replaces the logged argv when the real one carries text that must
+    never reach the log (the release note is attached once per asset, so it is
+    summarised in BYTES instead); the executed argv is unaffected.
     """
     argv = list(cmd)
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
@@ -272,11 +284,11 @@ def run(cmd, cwd=None, check=True, env=None):
     if env:
         child_env = dict(os.environ)
         child_env.update({str(k): str(v) for k, v in env.items()})
-    log("  $ " + " ".join(argv))
+    log("  $ " + " ".join(argv if display is None else display))
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
                             env=child_env, check=False)
     if check and result.returncode != 0:
-        fail("command failed with exit code %d: %s" % (result.returncode, " ".join(cmd)))
+        fail("command failed with exit code %d: %s" % (result.returncode, " ".join(cmd if display is None else display)))
     return result.returncode
 
 
@@ -566,10 +578,12 @@ CONFORMANCE_FIXTURE = REPO_ROOT / "test" / "fixtures" / "conformance.json"
 LANG_BINDINGS = {
     "python": (("python", "python"),),
     "node": (("ts", "ts"),),        # --lang node -> asset token `ts`
-    # --lang cpp -> asset token `cplusplus`. NOT `c++`: the store's slot grammar is
-    # `any` or `[a-z0-9]+(-[a-z0-9]+)*`, and `+` cannot be expressed, so a `c++` asset
-    # silently collapses onto the bare `any` slot (every language overwriting ONE
-    # store asset). `cplusplus` is a legal slot, so the binding gets its own asset.
+    # --lang cpp -> asset token `cplusplus` (ScriptContract §3.1: `cpp` is only a CLI
+    # alias; "the asset token is always `cplusplus`, never `c++`"). `+` must survive
+    # the store slot, the asset FILENAME, the §8 filename gate, a URL and a
+    # `gh release download --pattern` on every consumer path, so the registered
+    # spelling is the narrowest grammar that satisfies all of them. The same SDK must
+    # never emit both `-cpp-any` and `-cplusplus-any` (synonym token split).
     "cpp": (("cplusplus", "cpp"),),
     "go": (("go", "go"),),
     "swift": (("swift", "swift"),),
@@ -583,16 +597,18 @@ WRAPPER_IGNORE = ("node_modules", ".dart_tool", "target", "build", "__pycache__"
 # Engine §3 "intersect the matrix with the repo's PRODUCIBLE set — fail fast, not
 # deep". The scaffold's `resolve_platform` applies the host-ENVELOPE gate (what the
 # host family may cross-compile in principle); this is the repo's own producible
-# gate on top of it. KylinLogger's native core is built for the three desktop OSes
-# CI has native runners for; `any` (the runtime-loaded bindings) is host-independent.
-# A slug inside the envelope but outside this set (e.g. `ios-arm64`, `android-x64`)
-# dies at argument time with a one-line reason instead of mid-build at a missing linker.
+# gate on top of it. KylinLogger's native core is built for the desktop OSes CI has
+# native runners for, plus the three mobile slices of the default release matrix
+# (Engine §3); `any` (the runtime-loaded bindings) is host-independent.
+# A slug inside the envelope but outside this set (e.g. `android-x64`, `wasm32`,
+# `ios-sim-x64`) dies at argument time with a one-line reason instead of mid-build
+# at a missing linker.
 PRODUCIBLE_SLUGS = (
     "any", "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64", "windows-x64",
     # Mobile slices of the DEFAULT release matrix (Engine §3). Previously absent, which
     # is why pre-releases shipped desktop-only: `_assert_producible` rejects any slug
     # outside this set at ARGUMENT time, so ios/android/ohos could never be built.
-    # `linux-arm64` / `windows-arm64` stay OUT (org policy — valid slugs, never in the
+    # `windows-arm64` stays OUT (org policy — a valid slug, never in the
     # default matrix), and `wasm32` / `ios-sim-*` are build-time only.
     "ios-arm64", "android-arm64", "ohos-arm64",
 )
@@ -1162,6 +1178,40 @@ def run_step(lang, phase, root, platform_slug, config, version="", strict=False)
 # breaks the `<product>-<version>-<platform>.tar.gz` store contract.
 COMPOUND_EXTS = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")
 
+# The thin-wrapper gate's vocabulary: the directories a core slice may occupy
+# (PackageConfig §6.1(2) / §6.2 — all hyphenated `<os>-<arch>`), the two spellings the
+# gate recognises, and the compiled core libraries that must never travel inside a
+# `<language>-any` wrapper.
+#
+# The OS vocabulary below is DUPLICATED from `ASSET_NAME_RE`'s `<platform>` group and
+# `PLATFORM_SLUGS` — change all three together; a new OS added to one and not the
+# others would leave this gate silently blind to it.
+PLATFORM_DIR_RE = re.compile(r"^(?:darwin|windows|linux|ios|android|ohos)-(?:x64|arm64)$")
+PLATFORM_OS = ("darwin", "windows", "linux", "ios", "android", "ohos")
+CORE_DIRS = ("bin", "lib", "native", "symbols")
+CORE_LIB_EXTS = (".so", ".dylib", ".dll", ".a", ".lib")
+# The core library's OWN filename (the spellings `_core_lib_names` produces), matched by
+# NAME rather than by extension alone, so an unrelated helper a wrapper vendors
+# (`vendor/x64/helper.so`) stays clean — the gate promises an arch-named helper directory
+# is not read as an embedded core. The versioned soname (`libkylinlogger.so.1`) is what
+# Linux actually ships, so it is part of the pattern.
+CORE_LIB_RE = re.compile(r"(?:lib)?kylinlogger\.(?:so(?:\.\d+)*|dylib|dll|a|lib)$")
+
+# Archive forms the gate can open. `.zip` is a contracted extension
+# (PackageConfig §5); `.whl` / `.jar` are contracted thin wrappers (§7). A
+# `.xcframework` is a bundle DIRECTORY, so `package` can never stage it as an asset.
+ZIP_EXTS = (".zip", ".whl", ".jar")
+
+# Release-note path. `%(contents)` of a SIGNED tag carries the armor, and this text
+# becomes the store release body — so the signature block must not travel into it.
+PGP_SIGNATURE_BEGIN = "-----BEGIN PGP SIGNATURE-----"
+# The note is handed to the store CLI as ONE argv element (`--notes=<text>`), so a
+# huge tag message dies with E2BIG — and it would die INSIDE the per-asset upload
+# loop, after earlier assets are already on the release. Guarded up front instead.
+# Bounded well below Linux's MAX_ARG_STRLEN (131072) so the Windows command-line
+# ceiling (~32 KiB) is respected too.
+MAX_NOTES_BYTES = 30000
+
 
 def split_ext(filename):
     """Return (stem, ext) keeping compound extensions intact (`a.tar.gz` -> ('a', '.tar.gz'))."""
@@ -1289,6 +1339,106 @@ def package_target_name(item_name, version, platform_slug):
     return asset_name(version, platform_slug, ext)
 
 
+def _archive_members(path):
+    """Every FILE entry of a staged wrapper, whatever archive form it uses.
+
+    A `<language>-any` package is not tar-only: `.zip` is a contracted extension
+    (PackageConfig §5) and `.whl` a contracted registry wrapper (§7), so a zip
+    wrapper must be inspectable too —
+    otherwise the thinness gate would call every zip wrapper "uninspectable" and
+    fail closed on a legitimate deliverable.
+    """
+    if str(path).lower().endswith(ZIP_EXTS):
+        with zipfile.ZipFile(str(path)) as archive:
+            return [item.filename for item in archive.infolist() if not item.is_dir()]
+    with tarfile.open(str(path), "r:*") as archive:
+        # `not isdir()`, NOT `isfile()`: a symlink is how a core slice is usually
+        # shipped (`libkylinlogger.so -> …/libkylinlogger.so.1`), and `isfile()`
+        # follows it to a target that is absent here — so it would report False and
+        # the link would walk straight past the gate.
+        return [item.name for item in archive.getmembers() if not item.isdir()]
+
+
+def _assert_thin(staged, strict):
+    """SDK architecture §2 / Engine §11: a `<language>-any` wrapper must be THIN.
+
+    The core is written once and published as per-platform core slices (the
+    dependency layer); each `<language>` ships only its own binding source +
+    `include/`. Prose is not a gate — a fat wrapper shipped undetected for a full
+    release cycle precisely because nothing asserted it — so the check lives HERE,
+    and it fails CLOSED: an uninspectable archive is a failure under `--strict`,
+    never a silent pass.
+
+    SDK-only by construction: only assets carrying a `<language>` segment AND
+    platform `any` are inspected. App assets (no `<language>`) and per-platform
+    core slices (`<os>-<arch>`, not `any`) are never looked at, so a non-SDK repo
+    is unaffected.
+
+    Scope of the `<core dir>/<os>-<arch>/` rule: PackageConfig §6.3 also lets a
+    BINDING carry its own prebuilt addon under `native/<os>-<arch>/`. Every
+    KylinLogger wrapper is pure FFI (ctypes / koffi) and ships no addon, so for this
+    repo any such content IS the core; a wrapper that started shipping its own would
+    need an allow-list here.
+    """
+    for name, path in sorted(staged.items()):
+        m = ASSET_NAME_RE.match(name)
+        if not (m and m.group("language") and m.group("platform") == "any"):
+            continue
+        # `lzma.LZMAError` (a corrupt .tar.xz) and `NotImplementedError` (a zip entry
+        # using an unsupported compression method) are plain Exceptions, NOT OSErrors
+        # — without them listed here the gate would crash with a traceback instead of
+        # the "uninspectable" warning/failure its docstring promises.
+        try:
+            members = _archive_members(path)
+        except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, zlib.error,
+                lzma.LZMAError, NotImplementedError) as exc:
+            reason = str(exc).strip().splitlines()[0] if str(exc).strip() else exc.__class__.__name__
+            message = ("cannot inspect the thin-wrapper gate for %s (%s) -- an "
+                       "uninspectable archive proves nothing" % (name, reason))
+            if strict:
+                fail(message + " (fatal under --strict; SDK architecture §2)")
+            log("  Warning: " + message)
+            continue
+        fat = []
+        for member in members:
+            # A zip written by a Windows tool separates entries with `\`; splitting
+            # only on `/` would leave that member as one opaque token and miss it.
+            parts = member.replace("\\", "/").split("/")
+            # lib/<os>-<arch>/… or native/<os>-<arch>/…
+            if len(parts) >= 2 and parts[0] in CORE_DIRS and PLATFORM_DIR_RE.match(parts[1]):
+                fat.append(member)
+                continue
+            # lib/<os>/<arch>/… or native/<os>/<arch>/… (the off-contract segmented
+            # spelling this repo's own core slices currently use — see README)
+            if len(parts) >= 3 and parts[0] in CORE_DIRS and parts[1] in PLATFORM_OS and parts[2] in ("x64", "arm64"):
+                fat.append(member)
+                continue
+            # a compiled core lib parked under an <os>/<arch> directory — BOTH halves
+            # are required, or any wrapper vendoring a helper under an arch-named
+            # directory (`vendor/x64/helper.so`) would be reported FAT
+            if (len(parts) >= 3 and parts[-3] in PLATFORM_OS
+                    and parts[-2] in ("x64", "arm64") and parts[-1].endswith(CORE_LIB_EXTS)):
+                fat.append(member)
+                continue
+            # the plainest form of all: the core lib dropped straight into a core
+            # directory (`bin/libkylinlogger.so`). Rules 1-3 all need a further path
+            # segment, so without this the most obvious fat wrapper passes.
+            if len(parts) >= 2 and parts[0] in CORE_DIRS and parts[-1].endswith(CORE_LIB_EXTS):
+                fat.append(member)
+                continue
+            # and the core library ITSELF, by NAME, wherever it sits. Every rule above
+            # keys off a core DIRECTORY, so a core vendored into the binding's own tree
+            # (`wrappers/python/libkylinlogger.so`) — the shape a real regression would
+            # take, since that is where the binding's files live — walks past them all.
+            if CORE_LIB_RE.search(parts[-1].lower()):
+                fat.append(member)
+        if fat:
+            fail("wrapper '%s' is FAT: it embeds the native core (%s). A <language>-any "
+                 "package carries only the binding + include/; the core is a separate "
+                 "per-platform slice the consumer pulls (SDK architecture §2 / Engine §11)"
+                 % (name, ", ".join(sorted(fat)[:5])))
+
+
 def cmd_package(args):
     """ScriptContract §2.4: input in build/<p>/<c>/, output collected into the SINGLE delivery-staging root build/dist/ (OutputFolder §0 / Engine §2 / SKILL.md)."""
     platform_slug = resolve_platform(args.platform, args.allow_cross)
@@ -1340,6 +1490,9 @@ def cmd_package(args):
         if args.strict:
             fail(msg + " (fatal under --strict; ScriptContract §3.4)")
         log("  Warning: " + msg)
+    # THINNESS GATE (SDK architecture §2 / Engine §11): every `<language>-any`
+    # wrapper is opened and must not carry the native core.
+    _assert_thin(staged, args.strict)
     # The sole implementation of name validation lives in app-release-artifact-gate (PackageConfig §8),
     # and this script does not re-copy the regex, to avoid a second source of authority.
     log("  note: asset-name validation is handled by app-release-artifact-gate (PackageConfig §8)")
@@ -1403,6 +1556,109 @@ def kyart_cli(explicit_dir=None):
     return None, None
 
 
+def _git(args):
+    """Run one git command in the repo; return its stdout, or None on ANY failure.
+
+    `None` (unreadable) and `""` (read but empty) are deliberately distinct: the
+    release-note path reports them as different problems with different remedies.
+    `encoding`/`errors` are pinned: the note is routinely bilingual and `text=True`
+    alone decodes with the strict LOCALE codec, so an `LC_ALL=C` / cp936 host raises
+    UnicodeDecodeError inside the one path whose job is to carry that text.
+    """
+    try:
+        # Bounded: `publish` is the one network step, and a git that blocks on an
+        # auto-gc, a credential hook or a network filesystem would otherwise eat the
+        # whole CI job budget. These commands never touch the remote, so 30s is ample.
+        result = subprocess.run(["git"] + list(args), cwd=str(REPO_ROOT),
+                                capture_output=True, encoding="utf-8",
+                                errors="replace", check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def read_release_notes(version, notes_file=None):
+    """ScriptContract §2.5 / §6.4: the release note is ONE text, authored once.
+
+    Its single authoring path is the ANNOTATED TAG MESSAGE of `<version>` — the same
+    text a release-creation step reads with
+    `git tag -l --format='%(contents)' "$TAG"` — so nothing can drift between the
+    store release body and the release note. Returns `(text, source)`; `('', reason)`
+    when nothing resolves.
+
+    The note NEVER blocks a publish: the store keeps one release per product+version
+    and would otherwise leave a page advertising a single platform and no changelog.
+    But the fallback is never SILENT — every unresolvable case names itself, because
+    "could not read the tag" and "the tag carries an empty message" have different
+    remedies (and re-creating a published tag is forbidden).
+    """
+    if notes_file:
+        # The explicit override. All three failure modes are hard failures BEFORE
+        # anything uploads: a typo'd path must not silently publish without notes.
+        path = Path(notes_file)
+        if not path.is_file():
+            fail("--notes-file '%s' is not a readable regular file" % notes_file)
+        try:
+            # `utf-8-sig`, not `utf-8`: a BOM written by a Windows editor would
+            # otherwise travel into the store release body as a visible character.
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as exc:
+            fail("--notes-file '%s' could not be read: %s" % (notes_file, exc))
+        if not text.strip():
+            fail("--notes-file '%s' is empty" % notes_file)
+        # Same shape as the tag branch, so `<N-byte note>` means one thing either way.
+        return text.strip() + "\n", "--notes-file %s" % path.name
+    if not shutil.which("git"):
+        return "", "git is not on PATH"
+    if not (REPO_ROOT / ".git").exists():
+        return "", "this checkout has no .git directory (a source archive, not a clone)"
+    if not (_git(["tag", "--list", version]) or "").strip():
+        # Checked BEFORE the tag OBJECT type, because "the ref is missing" and "the
+        # ref is not annotated" have different remedies. Two unrelated causes share
+        # this symptom and need OPPOSITE fixes: a checkout that never fetched
+        # `refs/tags/<v>` is a workflow bug, while a version that was simply never
+        # tagged needs `git tag -a`. Conflating them points the first reader at
+        # re-creating a tag that already exists (forbidden) and the second at a
+        # `fetch-depth` change that can never help.
+        # `--is-shallow-repository` needs git >= 2.15: on older git it exits non-zero and
+        # `_git` returns None, which would silently fall through to the "never tagged"
+        # branch and point a shallow-clone reader at `git tag -a`. Fall back to the file
+        # that IS the shallow marker. Note this still cannot see a clone that filtered
+        # refs without going shallow (`--single-branch` / `--no-tags`), so the other
+        # branch is worded as "not present in this checkout" rather than asserting the
+        # tag does not exist — the honest answer when the two causes are indistinguishable.
+        shallow = (_git(["rev-parse", "--is-shallow-repository"]) or "").strip() == "true"
+        if not shallow and (REPO_ROOT / ".git" / "shallow").exists():
+            shallow = True
+        if shallow:
+            return "", ("tag %s is absent from this SHALLOW checkout (the workflow must "
+                        "fetch tags, e.g. fetch-depth: 0 / fetch-tags: true)" % version)
+        return "", ("no tag %s is present in this checkout — either it was never created "
+                    "(`git tag -a %s -m <notes>`) or this checkout did not fetch "
+                    "refs/tags/ (fetch-depth: 0 / fetch-tags: true); or pass "
+                    "--notes-file" % (version, version))
+    kind = _git(["cat-file", "-t", version])
+    if kind is None:
+        return "", "git could not read the tag message of %s" % version
+    if kind.strip() != "tag":
+        # A lightweight tag points straight at a commit; using its commit message
+        # as a changelog would ship the wrong text silently.
+        return "", "%s is not an annotated tag in this checkout" % version
+    text = _git(["tag", "--list", "--format=%(contents)", version])
+    if text is None:
+        return "", "git could not be run"
+    # `%(contents)` carries a SIGNED tag's armor, and this text becomes the store
+    # release body — so the signature block must not travel into it.
+    signature = text.find(PGP_SIGNATURE_BEGIN)
+    if signature != -1:
+        text = text[:signature]
+    if not text.strip():
+        return "", "the annotated tag %s carries an empty message" % version
+    return text.strip() + "\n", "annotated tag %s" % version
+
+
 def cmd_publish(args):
     """ScriptContract §2.5: build + package → artifact CLI publish (the only step that necessarily touches the network)."""
     if any(token.startswith("--release-type") for token in sys.argv[1:]):
@@ -1413,6 +1669,9 @@ def cmd_publish(args):
     # `build/<platform>/<config>/pkg/` second root is forbidden (it would be a second
     # artifact root that breaks `clean`). When nothing is staged, build+package the host
     # platform (ScriptContract §2.5 / ci-workflow-creator B.4b).
+    # Resolved BEFORE the staging check: the empty-`build/dist/` message quotes the
+    # version, and `version` must already exist when that branch fires.
+    version = resolve_version(args.version, args.strict)
     staged = []
     if DIST_ROOT.is_dir():
         staged.extend(p for p in DIST_ROOT.iterdir() if p.is_file())
@@ -1426,7 +1685,6 @@ def cmd_publish(args):
         # before calling this). A local dev publishes with: build + package, then publish.
         fail("build/dist/ holds no staged <product>-<version>-<platform>.<ext> asset for %s "
              "— run `package` first (ScriptContract §2.4: package output IS publish input)" % version)
-    version = resolve_version(args.version, args.strict)
     # PackageConfig §8 is the authoritative implementation: `--release-type` MUST
     # be derived with this exact test and the derivation must not be written twice
     # (once for local, once for CI). A plain `"-rc" in version` substring check is
@@ -1438,7 +1696,16 @@ def cmd_publish(args):
     # Every staged asset is parsed BY ITS OWN NAME, so a repo that ships several
     # editions/products from one tree publishes all of them -- see ASSET_NAME_RE
     # above (a PRODUCT-prefix filter would drop `cexia-client-*`).
-    publishable = []
+    #
+    # The store slot is resolved for EVERY asset FIRST, before a single byte is
+    # uploaded. Two assets of the SAME product on one slot means the second write
+    # replaces the first (the store also deletes same-slot assets on re-publish), so
+    # the run stays green while a deliverable disappears. The store's asset identity
+    # is `<product>-<version>` for the release and `<product>-<version>-<slot>` for the
+    # asset, so the collision key is (product, slot) — two products staged in one
+    # `build/dist/` address different releases and never collide.
+    plan = []
+    claimed = {}
     for asset in sorted(staged):
         if asset.name.endswith(".sha256"):
             continue
@@ -1451,22 +1718,6 @@ def cmd_publish(args):
         if m.group("version") != version:
             fail("asset '%s' carries version '%s' but --version is '%s' "
                  "(Engine §4.3: one version per publish)" % (asset.name, m.group("version"), version))
-        publishable.append((asset, m))
-    if not publishable:
-        fail("nothing to publish: build/dist/ holds no <product>-<version>-<platform>.<ext> asset "
-             "for version %s — run `package` first (ScriptContract §2.4: package output IS publish input)" % version)
-
-    # A publish that cannot reach the store MUST fail loudly. An unfilled
-    # placeholder that exits 0 would publish nothing while CI reports green.
-    ka_dir, kyart = kyart_cli(getattr(args, "kylinartifacts_dir", None))
-    if kyart is None:
-        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
-             "(CI pins the checkout and passes it), KYLINARTIFACTS_DIR or KYLIN_OPC_DIR "
-             "to the central-store checkout. `kyart` is not a package-manager install; "
-             "when none is found this script auto-provisions it into build/.cache/kylinartifacts "
-             "(ScriptContract §5), so 'not found' only happens with no git and no env anchor.")
-
-    for asset, m in publishable:
         # <product>-<version>-<platform>.<ext>: the store renames nothing, so the
         # filename IS the contract (PackageConfig §2). product/platform come from
         # the asset's own name, never from a hardcoded PRODUCT constant.
@@ -1485,27 +1736,87 @@ def cmd_publish(args):
         # `kylinlogger-v0.1.0-rc1-any.tar.gz` (7 languages silently lost).
         slot = "%s-%s" % (language, platform_slug) if language else platform_slug
         if not STORE_SLOT_RE.fullmatch(slot):
-            # The store's slot grammar cannot express every registered asset token:
-            # `cpp`'s token is `c++`, and `+` is not in the grammar. Fall back to the
-            # bare platform slot (still a valid, non-colliding slot for THIS repo,
-            # whose only `any` asset is the C++ binding) and say so LOUDLY — the
-            # alternatives are worse: `cpp-any` invents a synonym token the token
-            # table forbids, and failing here would drop a declared deliverable.
-            log("  WARNING: store slot '%s' is not expressible by the store's platform "
-                "grammar (language token '%s'); publishing under '%s' instead. Extend the "
-                "store grammar or ship this binding inside the native core packages "
-                "(the fleet's existing pattern for header-only C++ wrappers)."
-                % (slot, language, platform_slug))
-            slot = platform_slug
+            # INVARIANT ASSERTION — not a runtime condition. Every registered token is
+            # expressible as a store slot (PackageConfig §4.1), and `ASSET_NAME_RE`
+            # already constrains `language`/`platform` to subsets of that grammar, so
+            # this cannot fire while those two hold. It is kept because it is the one
+            # place that would notice if the `--lang` -> token table and the store
+            # grammar ever diverged — and FAIL is the only correct answer then: the
+            # bare `<platform>` is what every language shares, so a rewritten slot
+            # would collapse the bindings onto one store asset (the defect that cost
+            # KylinLogger seven bindings in v0.1.0-rc1).
+            fail("store slot '%s' (language token '%s') is not expressible by the "
+                 "store's platform grammar — a registered token must always be "
+                 "expressible (PackageConfig §4.1); fix the --lang -> token table, "
+                 "never publish a rewritten slot" % (slot, language))
+        key = (product, slot)
+        if key in claimed:
+            fail("'%s' and '%s' both resolve to store slot '%s' of product '%s' -- the store "
+                 "names an asset from its slot, so one would overwrite the other "
+                 "(PackageConfig §2 / §2.2). Give the two deliverables distinct slots."
+                 % (claimed[key], asset.name, slot, product))
+        claimed[key] = asset.name
+        plan.append((asset, product, slot))
+    if not plan:
+        fail("nothing to publish: build/dist/ holds no <product>-<version>-<platform>.<ext> asset "
+             "for version %s — run `package` first (ScriptContract §2.4: package output IS publish input)" % version)
+
+    # The release note, resolved ONCE and attached to EVERY asset command: the store
+    # keeps a single release per product+version, so its body cannot be per-asset.
+    notes, note_source = read_release_notes(version, args.notes_file)
+    if notes:
+        # Validated HERE, before the store is even contacted: the note travels as one
+        # argv element per asset, so a note that cannot be passed would abort the run
+        # after the earlier assets are already on the release.
+        if "\x00" in notes:
+            fail("the release note from %s contains a NUL byte — it cannot be passed as "
+                 "an argv element; remove it from the note text" % note_source)
+        if len(notes.encode("utf-8")) > MAX_NOTES_BYTES:
+            fail("the release note from %s is %d bytes, over the %d-byte argv limit "
+                 "(MAX_ARG_STRLEN / the Windows command-line ceiling) — it would abort "
+                 "mid-upload, after the earlier assets are already on the release, so "
+                 "shorten the note text"
+                 % (note_source, len(notes.encode("utf-8")), MAX_NOTES_BYTES))
+        log("  release note: <%d-byte note from %s>" % (len(notes.encode("utf-8")), note_source))
+    else:
+        log("  WARNING: no release note found (%s) — publishing WITHOUT --notes. The store "
+            "will leave the release body as it is, or set its per-platform fallback "
+            "('<product> %s for <platform>'), so the release page advertises one platform and "
+            "no changelog. The description must never block the artifacts, so this is a "
+            "warning, not a failure — pass --notes-file <path> to set it explicitly."
+            % (note_source, version))
+
+    # A publish that cannot reach the store MUST fail loudly. An unfilled
+    # placeholder that exits 0 would publish nothing while CI reports green.
+    ka_dir, kyart = kyart_cli(getattr(args, "kylinartifacts_dir", None))
+    if kyart is None:
+        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
+             "(CI pins the checkout and passes it), KYLINARTIFACTS_DIR or KYLIN_OPC_DIR "
+             "to the central-store checkout. `kyart` is not a package-manager install; "
+             "when none is found this script auto-provisions it into build/.cache/kylinartifacts "
+             "(ScriptContract §5), so 'not found' only happens with no git and no env anchor.")
+
+    for asset, product, slot in plan:
         log("::group::%s (product=%s slot=%s)" % (asset.name, product, slot))
         # --release-type is attached HERE, never by the caller (Engine §4.4).
-        run([sys.executable, str(kyart), "publish",
-             "--kylinartifacts-dir", str(ka_dir),
-             "--product", product,
-             "--version", version,
-             "--platform", slot,
-             "--file", str(asset),
-             "--release-type", release_type])
+        cmd = [sys.executable, str(kyart), "publish",
+               "--kylinartifacts-dir", str(ka_dir),
+               "--product", product,
+               "--version", version,
+               "--platform", slot,
+               "--file", str(asset),
+               "--release-type", release_type]
+        shown = list(cmd)
+        if notes:
+            # The `=` form, never a separate token: a tag message that begins with
+            # `-` (a `---` front-matter changelog, say) would be read as an OPTION
+            # by the store's argparse — and since assets upload one at a time, that
+            # abort would land AFTER earlier assets are already on the release.
+            cmd += ["--notes=" + notes]
+            # Never echo the note: it is attached once per asset, so only its size
+            # in BYTES is logged (the executed argv still carries the real text).
+            shown += ["--notes=<%d-byte note from %s>" % (len(notes.encode("utf-8")), note_source)]
+        run(cmd, display=shown)
         log("::endgroup::")
     return 0
 
@@ -1548,6 +1859,11 @@ def main():
                                 "When omitted, resolves via KYLINARTIFACTS_DIR / KYLIN_OPC_DIR, then "
                                 "auto-provisions build/.cache/kylinartifacts (ScriptContract §5). "
                                 "CI pins the checkout with KYLINARTIFACTS_VERSION and passes it here.")
+    p_publish.add_argument("--notes-file", default=None, metavar="PATH",
+                           help="file holding the release-note TEXT to attach to every "
+                                "asset (default: the annotated tag message of --version). "
+                                "A missing/unreadable/empty file is a hard failure "
+                                "before anything uploads (ScriptContract §2.5).")
 
     p_dev = subparsers.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
     add_common(p_dev)

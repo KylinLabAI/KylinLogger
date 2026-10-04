@@ -315,6 +315,13 @@ jobs:
       # subcommand hard-fails without an artifact CLI, and `kyart` is NOT a
       # package-manager install (Engine term mapping table).
       - uses: actions/checkout@v4
+        with:
+          # MANDATORY for the release note: `publish` reads the ANNOTATED tag message
+          # of <version> to attach as `--notes` on every asset. The default
+          # fetch-depth: 1 checks out a commit and never requests `refs/tags/<v>`, so
+          # the tag object is absent and every publish would silently degrade to the
+          # store's `<product> <version> for <first platform>` fallback body.
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'

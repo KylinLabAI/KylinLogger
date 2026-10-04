@@ -14,8 +14,8 @@ only convert types, own the handle lifecycle, and map error codes.
 | `build.py build --platform <p> --version <v> [--lang …] [--strict]` | build the core and/or the bindings; artifacts land in `build/<p>/<c>/` | No |
 | `build.py test [--lang …] [--version <v>] [--strict]` | the core's own tests + every binding's smoke, against the REAL core binary | No |
 | `build.py clean[:artifact\|:obj\|:cache\|:all]` | graded cleanup | No |
-| `build.py package --platform <p> --version <v> [--allow-cross]` | collect + name-check the deliverables into `build/dist/` (delivery staging root) | No |
-| `build.py publish --version <v> [--platform <p>] [--allow-cross] [--strict] [--kylinartifacts-dir DIR]` | publish every `build/dist/` asset to KylinArtifacts (the only step that necessarily touches the network) | Yes |
+| `build.py package --platform <p> --version <v> [--allow-cross] [--strict]` | collect + name-check the deliverables into `build/dist/` (delivery staging root) | No |
+| `build.py publish --version <v> [--platform <p>] [--allow-cross] [--strict] [--kylinartifacts-dir DIR] [--notes-file PATH]` | publish every `build/dist/` asset to KylinArtifacts (the only step that necessarily touches the network) | Yes |
 
 ## Parameters (ScriptContract §3)
 
@@ -40,7 +40,7 @@ Rust has no fine-grained configs, so only `debug` is unoptimized.
 | `rust` | `rust/` (+ the core in `core/`) | `libloading` runtime load / direct crate | the **native core** package |
 | `python` | `python/` | `ctypes` (stdlib) | `-python-any.tar.gz` |
 | `node` | `ts/` | `koffi` (Node FFI) | `-ts-any.tar.gz` |
-| `cpp` | `cpp/` | header-only RAII, links the C ABI | `-c++-any.tar.gz` |
+| `cpp` | `cpp/` | header-only RAII, links the C ABI | `-cplusplus-any.tar.gz` |
 | `dart` | `dart/` | `dart:ffi` | `-dart-any.tar.gz` |
 | `kotlin` | `kotlin/` **+** `java/` | Kotlin/JVM facade over `java.lang.foreign` | `-kotlin-any.tar.gz` **and** `-java-any.tar.gz` |
 | `go` | `go/` | `cgo` | `-go-any.tar.gz` |
@@ -49,7 +49,7 @@ Rust has no fine-grained configs, so only `debug` is unoptimized.
 `jslite/` is **not declared**: it needs a WASM core build and the core spawns a drain thread, so it cannot ship yet
 (`wrappers/jslite/README.md`). `java` has no independent `--lang` entry — ScriptContract §3.1 requires it to be produced
 by the `kotlin` module (a separate entry point would only produce a second class tree), and `--lang kotlin` therefore
-verifies the Java binding too. `--lang cpp` produces the asset token **`c++`** (never `-cpp-`).
+verifies the Java binding too. `--lang cpp` produces the asset token **`cplusplus`** (never `-cpp-`, never `-c++-`).
 
 **Verification level per `--lang`** (what `test` actually proves — no step is ever a silent pass):
 
@@ -74,6 +74,7 @@ compilation + 19 unit tests are the static/unit evidence, and `AGENTS.md`'s clip
 
 ```
 kylinlogger-<version>-<platform>.tar.gz              # the native core: lib/<os>/<arch>/ + include/ + kylinlogger.json
+                                                     #   (lib/<os>/<arch>/ is OFF-CONTRACT — see the Known defect below)
 kylinlogger-<version>-<language>-any.tar.gz          # a binding: wrappers/<name>/ + include/ + kylinlogger.json
 ```
 
@@ -121,6 +122,26 @@ comparison.
 KylinLogger wraps every deliverable into `pkg/` as `<product>-<version>[-<language>]-<platform>.tar.gz`, so only `pkg/`
 is delivery-ready. Collecting `bin`/`lib` would publish the intermediate `.dll` / `.dylib` / `.so` / `.lib` as assets.
 
+**Thinness gate (SDK architecture §2 / Engine §11).** After staging, `package` opens every
+`<product>-<version>-<language>-any.<ext>` wrapper and **fails closed** when it embeds the native core
+(`bin|lib|native|symbols/<os>-<arch>/`, the segmented `…/<os>/<arch>/` spelling, a compiled
+`.so`/`.dylib`/`.dll`/`.a`/`.lib` parked under an `<os>/<arch>` directory, or one sitting directly in a core
+directory — `bin/libkylinlogger.so`) — or the core library **by name** anywhere in the archive
+(`wrappers/python/libkylinlogger.so`, the shape a real regression takes, since that is where the binding's own files
+live). Name-matching rather than extension-matching is what keeps an unrelated vendored helper
+(`vendor/x64/helper.so`) clean. Prose is not a gate — the core is a
+separate per-platform slice the consumer pulls, and only its wrapper may travel in a `<language>-any` package. The
+gate is SDK-only by construction (it inspects only assets that carry BOTH a `<language>` segment and platform `any`),
+so App assets and core slices are never opened. Tar and zip forms are both inspected (`.zip` per PackageConfig §5;
+`.whl` / `.jar` per §7), and an uninspectable archive is fatal under `--strict`, never a silent pass. Symlinked and
+`\`-separated entries are inspected too, so a core shipped as a symlink cannot walk past it. Both halves of an
+`<os>/<arch>` path are required, so a wrapper vendoring a helper under an arch-named directory
+(`vendor/x64/helper.so`) is not mistaken for an embedded core.
+
+Scope: PackageConfig §6.3 also lets a *binding* carry its own prebuilt addon under `native/<os>-<arch>/`. Every
+KylinLogger wrapper is pure FFI (ctypes / koffi) and ships no addon, so for this repo such content **is** the core;
+a wrapper that started shipping its own would need an allow-list in the gate.
+
 #### `publish` environment (ScriptContract §2.5)
 
 `publish` is the ONLY network step and the ONLY publish endpoint; it attaches `--release-type` itself
@@ -130,30 +151,78 @@ is delivery-ready. Collecting `bin`/`lib` would publish the intermediate `.dll` 
 `KYLINARTIFACTS_DIR`, else `$KYLIN_OPC_DIR/KylinArtifacts`, else auto-provisioned into `build/.cache/kylinartifacts`
 — it is **not** a package-manager install. Missing CLI or missing assets ⇒ **hard failure**.
 
+#### `publish` release note (ScriptContract §2.5 / §6.4)
+
+The store keeps **one** release per `<product>-<version>` holding every platform's asset, so its body cannot be per-asset.
+The note therefore has exactly **one** authoring path — the **annotated tag message** of `<version>`
+(`git tag -l --format='%(contents)' "$TAG"`) — and `publish` attaches it to **every** asset command as `--notes`.
+Without it the store writes its per-platform fallback (`kylinlogger <version> for <first platform>`) and never refreshes
+it, so the release page advertises one platform and no changelog.
+
+| Situation | Behaviour |
+|---|---|
+| annotated tag with a message | `--notes=<message>` on every asset (a signed tag's `-----BEGIN PGP SIGNATURE-----` armor is stripped first — it would otherwise become the store release body) (the `=` form, so a note starting with `-` is not read as an option); this script logs `<N-byte note from annotated tag <v>>` and never echoes the text (the KylinArtifacts CLI may, if a `gh release create/edit` fails) — it is attached once per asset |
+| **lightweight** tag | refused **as the note source** — *"<v> is not an annotated tag in this checkout"* — and publish proceeds without `--notes`; the tag itself is never touched (re-creating a published tag is forbidden), and a commit message is never used as a changelog |
+| tag absent from a **shallow** checkout | *"<v> is absent from this SHALLOW checkout …"* — remedy is fetching tags |
+| no such tag in a full checkout | *"no tag <v> is present in this checkout"* — either it was never created (`git tag -a`) or this checkout did not fetch `refs/tags/`; both remedies are named |
+| unreadable, empty message, no git | **LOUD warning naming which case it is**, then publish proceeds — the description must never block the artifacts |
+| `--notes-file <path>` | the explicit override; a missing, unreadable or empty file is a **hard failure before anything uploads** |
+
+The two "tag missing" rows are reported separately on purpose: one is a workflow bug and the other needs
+`git tag -a`, so a single message would send each reader to the wrong fix (and re-creating a published tag is
+forbidden either way). Whichever path produced it, the note is validated **before** the store is contacted — a NUL
+byte or one over the `MAX_NOTES_BYTES` argv bound is a hard failure, because a note that cannot be passed as an argv
+element would otherwise abort the run after the earlier assets are already on the release.
+
+Resolving the note needs a **tagged** checkout. A checkout that never requests `refs/tags/<v>` — a sha checkout, or a
+fetch that omits the tag ref, which is what `actions/checkout`'s default `fetch-depth: 1` does — leaves **no tag at
+all**, and the note then degrades to the store's `<product> <version> for <first platform>` fallback. The Woodpecker
+local backend clones in full (tags included), which is what CI uses; the in-repo GitHub track sets
+`fetch-depth: 0` on its publish-job checkout. The script names which case it hit in its warning rather than guessing.
+
 #### `publish` slot (`--platform`) — composite for language bindings
 
 The store's `platform` field **is** the delivery slot, and it is also what the store derives the published asset name
 from: `<product>-<version>-<platform>.<ext>`. A language binding is therefore addressed by the **composite slug**
-`<language>-<platform>` (KylinArtifacts README: "SDK bindings use a composite slug"; its `publish.py: PLATFORM_RE`
-accepts `any` or a hyphenated slug; the sibling SDK's publish forwards the same remainder). So
-`kylinlogger-<v>-python-any.tar.gz` is published with `--platform python-any` and lands as
+`<language>-<platform>` (KylinArtifacts README: "SDK bindings use a composite slug"; its `publish.py` gate
+`is_valid_platform()` accepts `any`, or `PLATFORM_RE = [a-z0-9+]+-[a-z0-9]+(?:-[a-z0-9+]+)*` — every segment admits
+`+` EXCEPT the second, so `c++-any` parses but `python-c++` does not; the sibling SDK's publish forwards the same
+remainder). So `kylinlogger-<v>-python-any.tar.gz` is published with `--platform python-any` and lands as
 `kylinlogger-<v>-python-any.tar.gz`, while a native core keeps its own slug (`darwin-arm64`, `linux-x64`, …).
 
 > Passing the bare `<platform>` (i.e. just `any`) for a binding collapses **every** language of one version onto ONE
 > store asset — the first pre-release published 8 bindings and the store kept only `kylinlogger-v0.1.0-rc1-any.tar.gz`,
 > silently losing 7 of them.
 
-**Known gap — the `c++` token.** The store's slot grammar (`[a-z0-9]+(-[a-z0-9]+)*`) cannot express `c++`, so that one
-binding is published under the bare `any` slot with a **loud warning** instead of inventing a `cpp-any` synonym (the
-`--lang` → token table forbids it). Resolve it either by extending the store's slot grammar or by shipping the
-header-only C++ wrapper inside the native core packages (the fleet's existing pattern).
+**Slot collisions are fatal, before any upload.** The store names an asset from the slot it is handed, so two staged
+assets of the **same product** resolving to one slot means the second write replaces the first (and the store deletes
+same-slot assets on re-publish) — a green pipeline with a lost deliverable. Every asset's slot is resolved first, and a
+repeat fails. The collision key is `(product, slot)`: the store's identity is a `<product>-<version>` release holding
+`<product>-<version>-<slot>` assets, so two products staged in one `build/dist/` address different releases.
+
+**The C++ token is spelled `cplusplus`, never `c++`.** ScriptContract §3.1: `cpp` is only a CLI alias, "the asset token
+is always `cplusplus`, never `c++`". `+` has to survive the store slot, the asset **filename**, the §8 filename gate, a
+URL and a `gh release download --pattern` on every consumer path, and the narrowest grammar that satisfies all of them
+is `[a-z0-9]+(-[a-z0-9]+)*` (PackageConfig §4.1). The store's own `PLATFORM_RE` would accept `c++-any`, but accepting
+it is not the same as it being the registered spelling — and a `c++` asset that no consumer path spells the same way is
+how `kylinlogger-v0.1.0-rc3-any.tar.gz` came to hold the C++ binding instead of its own slot. The same SDK must never
+emit both `-cpp-any` and `-cplusplus-any`. A slot the store grammar cannot express is a **hard failure**, never a
+rewritten slot: the bare `<platform>` is what every language shares, so absorbing the mismatch there would collapse the
+bindings onto one store asset.
+
+This script's local `STORE_SLOT_RE` mirrors the store's gate `is_valid_platform()` byte for byte (`any`, or a hyphenated
+slug), so a language-less `-any` package is never mistaken for an inexpressible slot.
 
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 
-| Mode | When toolchain missing | Usage |
-|------|------------------------|-------|
-| default (local) | prints `skip [lang]`, continues with other languages | runs on any machine |
-| `--strict` (CI) | **fatal error**, fails immediately | ensures CI is not "green but missing pieces" |
+| Mode | When toolchain missing | When a `<language>-any` wrapper cannot be opened | Usage |
+|------|------------------------|------------------------------------------------|-------|
+| default (local) | prints `skip [lang]`, continues with other languages | `Warning: … an uninspectable archive proves nothing`, continues | runs on any machine |
+| `--strict` (CI) | **fatal error**, fails immediately | **fatal error** (the thinness gate proves nothing if it cannot look) | ensures CI is not "green but missing pieces" |
+
+Under `--strict` an empty `build/<p>/<c>/{bin,lib,pkg}` is also a hard failure, and the tag == manifest gate above
+becomes fatal instead of a warning. In every case `--strict` FAILS rather than passes — a SKIP must never masquerade
+as a PASS.
 
 ### `clean` gradient (OutputFolder §6.2)
 
@@ -179,7 +248,7 @@ build/
 │     ├─ lib/                           # the native library FILE (KYLINLOGGER_LIB = lib/<name>;
 │     │                                 #   KYLINLOGGER_DIR = this <config> root — the two forms
 │     │                                 #   the wrappers probe, both set by `build` (printed) and `test`)
-│     ├─ stage/                         # install prefix: include/ + lib/<os>/<arch>/
+│     ├─ stage/                         # install prefix: include/ + lib/<os>/<arch>/ (OFF-CONTRACT — see Known defect)
 │     ├─ test/                          # every `test` subcommand's redirected working tree
 │     └─ pkg/                           # the delivery-ready tarballs (output of `build`)
 └─ dist/                                # SINGLE delivery-staging root: output of `package`, input of `publish`
@@ -191,13 +260,35 @@ There is no module-level `target/`, `dist/`, or `out/` in this repo — every to
 
 | Build host | Matrix envelope | KylinLogger producible |
 |---|---|---|
-| macOS | `darwin-arm64` `darwin-x64` `ios-*` `android-*` `linux-*` `ohos-arm64` `wasm32` | `darwin-arm64` `darwin-x64` `linux-*` |
-| Windows | `windows-x64` `android-*` `ohos-arm64` | `windows-x64` |
-| Linux | `linux-x64` `linux-arm64` `android-*` `ohos-arm64` `wasm32` | `linux-x64` `linux-arm64` |
+| macOS | `darwin-arm64` `darwin-x64` `ios-*` `android-*` `linux-*` `ohos-arm64` `wasm32` | `darwin-arm64` `darwin-x64` `linux-*` `ios-arm64` `android-arm64` `ohos-arm64` |
+| Windows | `windows-x64` `android-*` `ohos-arm64` | `windows-x64` `ohos-arm64` `android-arm64` |
+| Linux | `linux-x64` `linux-arm64` `android-*` `ohos-arm64` `wasm32` | `linux-x64` `linux-arm64` `android-arm64` `ohos-arm64` |
 
-`PRODUCIBLE_SLUGS` is the intersection with what this repo actually ships. A slug inside the envelope but outside it
-(e.g. `ios-arm64`, `android-x64`) fails at argument time with a one-line reason instead of mid-build at a missing linker
-(Engine §3 "fail fast, not deep"). `any` (the bindings) is host-independent and never needs `--allow-cross`.
+`PRODUCIBLE_SLUGS` is the intersection with what this repo actually ships — `any` plus the eight native slugs.
+A slug inside the envelope but outside it (e.g. `android-x64`, `wasm32`, `ios-sim-*`) fails at argument time with a
+one-line reason instead of mid-build at a missing linker (Engine §3 "fail fast, not deep"). `any` (the bindings) is
+host-independent and never needs `--allow-cross`.
+
+> **Known defect — the mobile core slices are mislabelled.** `ios-arm64` / `android-arm64` / `ohos-arm64` are declared
+> producible and the **Woodpecker** CI builders have rows for them (the in-repo GitHub track's matrix is
+> desktop-only), but `_rust_triple()` maps only `darwin-*` and `linux-*`, so
+> `cargo build` runs with **no `--target`**: the core is compiled for the HOST triple and then staged under
+> `lib/<mobile>/<arch>/`. A publish therefore ships a macOS dylib as `kylinlogger-<v>-android-arm64.tar.gz` and a
+> Windows DLL as `…-ohos-arm64.tar.gz` — no CI step installs the three mobile triples and
+> `_rust_triple()` returns `''` for them, so `cargo build` runs with **no `--target`** (the
+> `aarch64-apple-darwin` / `x86_64-apple-darwin` steps that DO exist only serve the desktop darwin
+> cross-builds). Fixing it means adding the three triples **and** their cross-linker wiring (NDK / OHOS sysroot,
+> ci-workflow-creator Rule 23; iOS additionally builds `staticlib`, not `cdylib`), which changes what a live release
+> pipeline produces — so it is deliberately **not** bundled with the packaging fixes. Until it lands, do not trust a
+> published `-ios-arm64` / `-android-arm64` / `-ohos-arm64` slice.
+>
+> **Known defect — the core slice's internal layout is off-contract.** `_build_core_package` stages the library at
+> `stage/lib/<os>/<arch>/`, while PackageConfig §6.1(2) / §6.2 require the uniform hyphenated `lib/<os>-<arch>/`
+> (never `lib/x64/`, `lib/aarch64/`, `native/windows/x64/`). This affects **every** core slice, not only the mobile
+> ones, and it is the shape the thinness gate treats as suspicious inside a wrapper. Fixing it changes the layout
+> consumers find inside an already-published package, so it needs its own change with a consumer-side check
+> (`kyart install` / the link step of anything consuming a slice) rather than a drive-by edit here.
+
 CI runs one native runner per OS and covers the whole production matrix from there, so it always passes `--allow-cross`.
 
 ## KylinMask (one-way binary dependency)
