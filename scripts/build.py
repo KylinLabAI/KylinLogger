@@ -663,7 +663,9 @@ def _run(cmd, cwd=None, env=None, check=True):
         fail("toolchain executable '%s' not found on PATH (ScriptContract §3.4)" % argv[0])
     # Windows ships npm/dart as `.cmd`/`.bat` shims, which cannot be launched
     # directly as a process image — route them through the command interpreter.
-    if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
+    if exe is None:
+        pass  # tolerated under --dry-run: the command is printed, never executed
+    elif os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
         argv = [os.environ.get("COMSPEC", "cmd.exe"), "/c", exe] + argv[1:]
     else:
         argv[0] = exe
