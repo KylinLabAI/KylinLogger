@@ -213,6 +213,23 @@ bindings onto one store asset.
 This script's local `STORE_SLOT_RE` mirrors the store's gate `is_valid_platform()` byte for byte (`any`, or a hyphenated
 slug), so a language-less `-any` package is never mistaken for an inexpressible slot.
 
+### Lightweight switches (keep the single entry cheap enough to run daily)
+
+The entry point stays single — heavy steps are switched off by flags, never bypassed
+by hand-running the toolchain:
+
+| Switch | Effect | Controls |
+|--------|--------|----------|
+| `--dry-run` | print every command, execute nothing (zero side effects: no install/write/delete/network) | `run()` / `rmtree()` / `copy2()` / `ensure_layout()` / `cmd_package` staging |
+
+The per-language steps here have no separate install / SDK-consumption / packaging
+phase, so `--no-install` / `--no-sdk` / `--no-package` are deliberately **not**
+generated (skill plan B5: switches per B3 resolution).
+
+There is **no `dev` subcommand** in this repo: KylinLogger is a multi-language SDK
+library (no runnable app), so no dev loop is detectable and the optional subcommand
+is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6).
+
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 
 | Mode | When toolchain missing | When a `<language>-any` wrapper cannot be opened | Usage |

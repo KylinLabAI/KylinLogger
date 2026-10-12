@@ -57,6 +57,10 @@ LANGS = ("rust", "python", "node", "cpp", "dart", "kotlin", "go", "swift", )
 # smoke-tested) before any binding is packaged or verified.
 BUILD_ORDER = ["rust"]
 
+# Runtime switches -- set from args in main(). Kept module-level so the thin
+# wrappers below stay signature-stable (ScriptContract §0: zero business logic).
+DRY_RUN = False      # --dry-run: print every command, execute nothing
+
 # OutputFolder §3.1: full set of platform slugs
 PLATFORM_SLUGS = (
     "any",
@@ -252,8 +256,18 @@ def host_native():
 
 def rmtree(path):
     if path.exists():
+        if DRY_RUN:
+            log("  [dry-run] would remove " + str(path))
+            return
         shutil.rmtree(str(path))
         log("  removed " + str(path))
+
+
+def copy2(src, dst):
+    if DRY_RUN:
+        log("  [dry-run] would copy -> " + str(dst))
+        return
+    shutil.copy2(str(src), str(dst))
 
 
 def run(cmd, cwd=None, check=True, env=None, display=None):
@@ -276,15 +290,18 @@ def run(cmd, cwd=None, check=True, env=None, display=None):
     # missing-toolchain condition — report it as such instead of letting
     # subprocess raise a bare FileNotFoundError traceback (ScriptContract §3.4).
     exe = shutil.which(argv[0])
-    if not exe:
+    if not exe and not DRY_RUN:
         fail("toolchain executable '%s' not found on PATH (ScriptContract §3.4); "
              "the first token of every command must be resolvable" % argv[0])
-    argv[0] = exe
+    if exe:
+        argv[0] = exe
     child_env = None
     if env:
         child_env = dict(os.environ)
         child_env.update({str(k): str(v) for k, v in env.items()})
     log("  $ " + " ".join(argv if display is None else display))
+    if DRY_RUN:
+        return 0
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
                             env=child_env, check=False)
     if check and result.returncode != 0:
@@ -551,6 +568,9 @@ def build_dir(platform_slug, config):
 def ensure_layout(platform_slug, config):
     """OutputFolder §0: build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}"""
     root = build_dir(platform_slug, config)
+    if DRY_RUN:
+        log("  [dry-run] would create layout under " + str(root))
+        return root
     for sub in ("gen", "obj", "lib", "bin", "stage", "test", "pkg"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     return root
@@ -1131,23 +1151,7 @@ TEST_STEPS = {
 }
 
 
-def cmd_dev(args):
-    """ScriptContract section 2.6: local dev / hot-reload loop (optional). Placeholder.
-    Interactive / long-running; not a delivery producer. Implement the repo's dev
-    loop (flutter run / npm run dev / cargo run) here; until then it fails loudly."""
-    fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-         "loop (ScriptContract section 2.6) before using `build.py dev`.")
-
-
 def run_step(lang, phase, root, platform_slug, config, version="", strict=False):
-    if phase == "dev":
-        # ScriptContract section 2.6 (optional dev subcommand) - placeholder.
-        # Each repo fills in its local dev / hot-reload loop (e.g. `flutter run` /
-        # `npm run dev` / `cargo run`) before `build.py dev` becomes usable; until
-        # then it fails loudly so CI / humans cannot silently skip it.
-        fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-             "loop (ScriptContract section 2.6) before using `build.py dev`.")
-
     """The repo's toolchain entry point — the ONLY place a build/test command lives.
 
     `root` is `build/<platform>/<config>` for `build` and
@@ -1445,7 +1449,10 @@ def cmd_package(args):
     version = resolve_version(args.version, args.strict)
     root = ensure_layout(platform_slug, args.config)
     pkg = DIST_ROOT
-    DIST_ROOT.mkdir(parents=True, exist_ok=True)
+    if DRY_RUN:
+        log("  [dry-run] would ensure " + str(DIST_ROOT))
+    else:
+        DIST_ROOT.mkdir(parents=True, exist_ok=True)
     log("package %s %s %s" % (PRODUCT, version, platform_slug))
     collected = []
     # PACKAGE_SOURCES (above) decides WHICH subdirectories are delivery-ready.
@@ -1479,7 +1486,7 @@ def cmd_package(args):
             # pkg/, so `package` promoting pkg -> pkg is a no-op. Skip to avoid SameFileError.
             log("  (already staged) " + target.name)
             continue
-        shutil.copy2(str(item), str(target))
+        copy2(item, target)
         log("  -> " + target.name)
     if not collected:
         # ScriptContract §3.4: `--strict` exists so CI can never be "green but
@@ -1833,6 +1840,12 @@ def add_common(parser):
                         help="missing toolchain = failure (required for CI; local best-effort)")
     parser.add_argument("--allow-cross", action="store_true",
                         help="open non-host-native targets within the matrix (ScriptContract §3.2)")
+    # Lightweight-task switches: the entry point stays single, but heavy steps can be
+    # switched off so `build.py` is cheap enough to run every day (ScriptContract §0).
+    # The per-language build steps here have no separate install/SDK/package phase,
+    # so only the universally applicable switch is generated (skill plan B5).
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print every command, execute nothing (zero side effects)")
 
 
 def main():
@@ -1865,18 +1878,18 @@ def main():
                                 "A missing/unreadable/empty file is a hard failure "
                                 "before anything uploads (ScriptContract §2.5).")
 
-    p_dev = subparsers.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
-    add_common(p_dev)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 1
+    global DRY_RUN
+    DRY_RUN = getattr(args, "dry_run", False)
     handlers = {
         "build": cmd_build,
         "test": cmd_test,
         "clean": cmd_clean,
         "package": cmd_package,
-        "publish": cmd_publish, "dev": cmd_dev,
+        "publish": cmd_publish,
     }
     return handlers[args.command](args)
 

@@ -120,9 +120,9 @@ repository tree. Use `$TMPDIR` (macOS/Linux, fallback `/tmp`) or `$TEMP`
 
 ## Quality Bar
 
-- Core tests + wrapper smokes pass: `python scripts/build.py test --lang rust --strict`
+- Core tests + wrapper smokes pass: `python3 scripts/build.py test --lang rust --strict`
 - `core/src/ffi.rs` and `include/kylinlogger.h` stay in sync (the C ABI contract)
-- Core compiles without warnings: `cargo test` / `cargo clippy` clean
+- Core compiles without warnings — verified inside `build.py test` (fmt + clippy + `cargo test`; internals in [`scripts/README.md`](scripts/README.md))
 - Redaction cases: no-leak/no-loop/fail-closed MUST pass (core gate)
 - A SKIP must NEVER masquerade as PASS in the conformance matrix
 
@@ -208,10 +208,12 @@ The repo follows the Kylin SDK layout (SSoT §5). When working here:
 
 ## Build script: optional `dev` subcommand
 
-`scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
-Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
-`cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
-`cmd_dev` / `run_step` dev phase.
+## Build script dev subcommand (omitted in this repo)
+
+KylinLogger is a multi-language **SDK library** — there is no runnable app and no
+detectable dev loop, so the optional `dev` subcommand (ScriptContract section 2.6)
+is deliberately **omitted** instead of shipping a `fail()` placeholder. Routine
+verification runs through `python3 scripts/build.py test`.
 
 ## Unified Build
 
@@ -223,8 +225,6 @@ Route the dev loop through it instead of running a bare `npm run dev` / `flutter
   `--platform`, `--version`, `--strict`) — the shared part is the script and the build
   steps inside it, so changing those means changing both.
 
-- Dev build: `python3 scripts/build.py dev` (a placeholder in this repo — it fails loudly
-  until its dev phase is implemented).
 - Release-shaped build: `python3 scripts/build.py build` followed by
   `python3 scripts/build.py package`, as `release.yml` invokes them.
 

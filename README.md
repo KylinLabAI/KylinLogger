@@ -149,7 +149,9 @@ Local builds and CI run **the same command**: the platform defaults to host-nati
 released one (Engine §4.1).
 
 Direct wrapper smokes — export the `KYLINLOGGER_DIR` that `build` printed first
-(there is no in-tree fallback; `<root>` = `build/<os>-<arch>/<config>`):
+(there is no in-tree fallback; `<root>` = `build/<os>-<arch>/<config>`). These are
+diagnostic references only; routine gates run through `scripts/build.py test`
+(which wraps these smokes internally — internals in [`scripts/README.md`](scripts/README.md)):
 
 ```bash
 KYLINLOGGER_DIR=<root> python wrappers/python/smoke.py
@@ -166,17 +168,6 @@ See [AGENTS.md](AGENTS.md) for agent rules. Follow the workflow in
 
 Apache License 2.0 — see [LICENSE](LICENSE).
 
-## Local dev loop (`build.py dev`)
-
-The build script exposes an **optional** `dev` subcommand - the local dev / hot-reload
-loop, routed through the script so all toolchain output stays under `build/` (single
-artifact root; ScriptContract section 2.6). Prefer it over a bare `npm run dev` /
-`flutter run` / `cargo run`:
-
-```bash
-python3 scripts/build.py dev
-```
-
-Until a repo implements its real dev loop inside `scripts/build.py`'s `cmd_dev` /
-`run_step` dev phase, `build.py dev` fails loudly (it is a placeholder) rather than
-silently doing nothing.
+There is **no `dev` subcommand** in this repo: KylinLogger is a multi-language SDK
+library (no runnable app), so no dev loop is detectable and the optional subcommand
+is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6).
