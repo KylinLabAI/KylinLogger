@@ -206,8 +206,6 @@ The repo follows the Kylin SDK layout (SSoT §5). When working here:
   with an existing one before creating it.
 
 
-## Build script: optional `dev` subcommand
-
 ## Build script dev subcommand (omitted in this repo)
 
 KylinLogger is a multi-language **SDK library** — there is no runnable app and no

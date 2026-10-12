@@ -659,7 +659,7 @@ def _run(cmd, cwd=None, env=None, check=True):
     """Run ONE toolchain command (the only subprocess entry point used by run_step)."""
     argv = [str(item) for item in cmd]
     exe = shutil.which(argv[0])
-    if not exe:
+    if not exe and not DRY_RUN:
         fail("toolchain executable '%s' not found on PATH (ScriptContract §3.4)" % argv[0])
     # Windows ships npm/dart as `.cmd`/`.bat` shims, which cannot be launched
     # directly as a process image — route them through the command interpreter.
@@ -674,6 +674,8 @@ def _run(cmd, cwd=None, env=None, check=True):
         # deliberate override (e.g. clearing KYLINMASK_DIR), not an omission.
         child_env.update({str(key): str(value) for key, value in env.items() if value is not None})
     log("  $ " + " ".join(argv))
+    if DRY_RUN:
+        return 0
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=child_env, check=False)
     if check and result.returncode != 0:
         fail("command failed with exit code %d: %s" % (result.returncode, " ".join(argv)))
@@ -683,6 +685,9 @@ def _run(cmd, cwd=None, env=None, check=True):
 def _tool_cache(name):
     """Dependency cache root (OutputFolder §6.2): `build/.cache/<tool>` only."""
     path = CACHE_ROOT / name
+    if DRY_RUN:
+        return path
+
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -875,6 +880,9 @@ def _static_lib_names(platform_slug):
 
 def _build_core_package(root, platform_slug, config, version):
     """`--lang rust`: build the native core -> `<product>-<version>-<platform>.tar.gz`."""
+    if DRY_RUN:
+        log("  [dry-run] would stage the _build_core_package artifacts")
+        return
     if platform_slug == "any":
         # The native core is a compiled binary for ONE os/arch. `any` is a
         # contracted slug, so resolve_platform accepts it — but naming a
@@ -908,6 +916,9 @@ def _build_core_package(root, platform_slug, config, version):
 
 def _build_binding(lang, root, platform_slug, config, version, strict=False):
     """Any non-`rust` language -> `<product>-<version>-<language>-any.tar.gz`."""
+    if DRY_RUN:
+        log("  [dry-run] would stage the _build_binding artifacts")
+        return
     for token, wrapper_name in LANG_BINDINGS[lang]:
         wrapper = WRAPPERS_DIR / wrapper_name
         if not wrapper.is_dir():
@@ -1259,7 +1270,8 @@ def cmd_build(args):
         stale = root / sub
         if stale.is_dir():
             rmtree(stale)
-        stale.mkdir(parents=True, exist_ok=True)
+        if not DRY_RUN:
+            stale.mkdir(parents=True, exist_ok=True)
     log("build %s %s %s (%s)" % (PRODUCT, version, platform_slug, args.config))
     for lang in langs:
         run_step(lang, "build", root, platform_slug, args.config, version, args.strict)
@@ -1523,6 +1535,9 @@ def provision_kyart():
     if not shutil.which("git"):
         return None
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if DRY_RUN:
+        log("  [dry-run] would provision the KylinArtifacts CLI (git clone)")
+        return None
     log("  provisioning KylinArtifacts tooling @%s -> %s" % (KYLINARTIFACTS_VERSION, dest))
     result = subprocess.run(
         ["git", "clone", "--depth", "1", "--branch", KYLINARTIFACTS_VERSION,
