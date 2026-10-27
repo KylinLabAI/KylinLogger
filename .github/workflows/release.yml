@@ -1,6 +1,6 @@
 # release.yml — OFFICIAL RELEASE ENV — KylinLogger SDK
 #
-# Trigger: v* tags ONLY, excluding pre-releases (vX.Y.Z-rcN run ci.yml).
+# Trigger: manual dispatch ONLY with a v* tag (pre-releases vX.Y.Z-rcN run ci.yml).
 # Thin orchestration ONLY: every build / package / publish step is EXACTLY ONE
 # call to the in-repo build script `scripts/build.py` — the YAML never inlines a
 # toolchain command.
@@ -15,35 +15,41 @@
 # release. Re-route by adding the channel declaration first, then those jobs.
 name: Release
 
-# GitHub forbids combining `tags` and `tags-ignore`: the pre-release exclusion is
-# a negative `!` pattern inside a single `tags` filter (negative patterns win).
+# TRIGGER POLICY (manual dispatch only): this workflow never auto-runs on tag
+# push. Dispatch it (Actions -> Run workflow) with the release tag; the build
+# job checks that tag out via `ref: ${{ github.event.inputs.RELEASE_TAG }}`.
 on:
-  push:
-    tags:
-      - 'v*'
-      - '!v*-rc*'
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
   workflow_dispatch:
+    inputs:
+      RELEASE_TAG:
+        description: 'Official release tag to build & publish, e.g. v1.2.0 (v*-rc* is rejected here)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.inputs.RELEASE_TAG }}
   cancel-in-progress: false
 
 env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
   PRODUCT: kylinlogger
   SCRIPT: scripts/build.py
 
 jobs:
-  # ─── Guard: workflow_dispatch without a tag ───────────────────────────────
+  # ─── Guard: skip expensive builds when RELEASE_TAG is not an official tag ───────────────────────────────
   no-tag-info:
-    if: github.ref_type != 'tag'
+    if: ${{ !startsWith(github.event.inputs.RELEASE_TAG, 'v') || contains(github.event.inputs.RELEASE_TAG, '-rc') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Skipped — no tag selected
+      - name: Skipped — RELEASE_TAG is not an official tag
         run: |
-          echo "::warning::Triggered without a tag (ref: ${{ github.ref_name }}) — build/publish skipped."
+          echo "::warning::RELEASE_TAG '${{ github.event.inputs.RELEASE_TAG }}' is not an official tag (expected vX.Y.Z without -rcN) — build/publish skipped."
           echo ""
           echo "To cut a release:"
           echo "  1. Bump the version EVERYWHERE it is declared — the root VERSION file plus"
@@ -66,8 +72,8 @@ jobs:
   # filename and overwrite it in build/dist/ (Rule 15).
   build-libs:
     name: Build (${{ matrix.platform }})
-    # Closes the manual-dispatch hole: the trigger excludes -rc, this asserts it.
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    # Closes the dispatch hole: the job-level guards exclude -rc, this asserts it.
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -91,10 +97,12 @@ jobs:
       - name: Assert this is an official release (no -rcN)
         shell: bash
         run: |
-          case "${{ github.ref_name }}" in
+          case "${{ github.event.inputs.RELEASE_TAG }}" in
             *-rc[0-9]*) echo "::error::pre-releases go to KylinArtifacts only via ci.yml (Engine §5)"; exit 1 ;;
           esac
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -142,12 +150,12 @@ jobs:
           python3 "$SCRIPT" build \
             --lang "${{ matrix.langs }}" \
             --platform "${{ matrix.platform }}" \
-            --version "${{ github.ref_name }}" \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" \
             --allow-cross \
             --strict
           python3 "$SCRIPT" package \
             --platform "${{ matrix.platform }}" \
-            --version "${{ github.ref_name }}" \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" \
             --allow-cross \
             --strict
       - name: Debug list artifacts
@@ -155,7 +163,7 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-${{ matrix.platform }}
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.platform }}
           # The WHOLE delivery staging root — never a single-<product> glob, which
           # silently drops sibling products while the run stays green.
           path: build/dist/*
@@ -168,7 +176,7 @@ jobs:
   # loop adds zero wait and costs at most one wait per version.
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
-    if: github.ref_type == 'tag' && !contains(github.ref_name, '-rc')
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-libs
     runs-on: ubuntu-latest
     env:
@@ -178,6 +186,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
           # MANDATORY for the release note: `publish` reads the ANNOTATED tag message
           # of <version> to attach as `--notes` on every asset. The default
           # fetch-depth: 1 checks out a commit and never requests `refs/tags/<v>`, so
@@ -201,7 +210,7 @@ jobs:
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-*
           merge-multiple: true
           path: build/dist/
       - name: Debug list artifacts
@@ -228,7 +237,7 @@ jobs:
             case "$f" in *.sha256) continue;; esac
             [ -f "$f" ] || continue
             [ -f "$GATE" ] || { echo "::error::ARTIFACT_GATE_SCRIPT '$GATE' not found"; exit 1; }
-            python3 "$GATE" check --file "$f" --source-tag "${{ github.ref_name }}" || rc=1
+            python3 "$GATE" check --file "$f" --source-tag "${{ github.event.inputs.RELEASE_TAG }}" || rc=1
           done
           exit $rc
       - name: Publish every asset (single publish endpoint)
@@ -236,4 +245,4 @@ jobs:
         # and attaches --release-type itself (official here, since no -rcN suffix)
         # — the caller NEVER passes it (Engine §4.4). `--allow-cross` is passed on
         # publish too (the rule is uniform across build/package/publish).
-        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --allow-cross --strict
+        run: python3 "$SCRIPT" publish --version "${{ github.event.inputs.RELEASE_TAG }}" --allow-cross --strict

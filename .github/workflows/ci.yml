@@ -20,18 +20,25 @@
 name: CI — Internal Test Environment
 
 on:
-  push:
-    tags: ['v*-rc*']
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
   workflow_dispatch:
+    inputs:
+      RELEASE_TAG:
+        description: 'Pre-release tag to test & publish, e.g. v0.1.0-rc1 (must match v*-rc*)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.inputs.RELEASE_TAG }}
   cancel-in-progress: true
 
 env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
   PRODUCT: kylinlogger
   SCRIPT: scripts/build.py
 
@@ -49,7 +56,7 @@ jobs:
     name: Quality gate (${{ matrix.os }})
     # The `v*-rc*` trigger alone is NOT enough: `workflow_dispatch` can select any
     # ref, so every job guards on the tag (an off-tag dispatch is a no-op).
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -63,6 +70,8 @@ jobs:
             langs: rust,python,node,dart,kotlin
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -127,7 +136,7 @@ jobs:
         # `shell: bash` is REQUIRED on the windows row: pwsh would not expand
         # `"$SCRIPT"` and the command would run as `python3  test ...`.
         shell: bash
-        run: python3 "$SCRIPT" test --lang "${{ matrix.langs }}" --version "${{ github.ref_name }}" --strict
+        run: python3 "$SCRIPT" test --lang "${{ matrix.langs }}" --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
 
   # ------------------------------------------------------------------
   # E2E core gate — skip-until-present placeholder.
@@ -139,11 +148,13 @@ jobs:
   # ------------------------------------------------------------------
   e2e-core:
     name: E2E core gate
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-test-package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - name: Probe for an E2E core script
         id: probe
         shell: bash
@@ -158,7 +169,7 @@ jobs:
         if: steps.probe.outputs.present == 'true'
         uses: actions/download-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-linux-x64
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-linux-x64
           path: assets
       - name: Run E2E core suite
         if: steps.probe.outputs.present == 'true'
@@ -188,7 +199,7 @@ jobs:
   # ------------------------------------------------------------------
   build-test-package:
     name: Build test package (${{ matrix.platform }})
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -210,6 +221,8 @@ jobs:
             langs: rust
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -256,7 +269,7 @@ jobs:
         # form was invalid and never matched a real tag.
         shell: bash
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="${RELEASE_TAG}"
           case "$tag" in
             v[0-9]*-rc[0-9]*) : ;;
             *) echo "::error::tag '$tag' does not match v<num>(.<num>)*-rc<num> (PackageConfig §1)"; exit 1 ;;
@@ -271,12 +284,12 @@ jobs:
           python3 "$SCRIPT" build \
             --lang "${{ matrix.langs }}" \
             --platform "${{ matrix.platform }}" \
-            --version "${{ github.ref_name }}" \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" \
             --allow-cross \
             --strict
           python3 "$SCRIPT" package \
             --platform "${{ matrix.platform }}" \
-            --version "${{ github.ref_name }}" \
+            --version "${{ github.event.inputs.RELEASE_TAG }}" \
             --allow-cross \
             --strict
       - name: Debug list artifacts
@@ -284,7 +297,7 @@ jobs:
         run: ls -l build/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.ref_name }}-${{ matrix.platform }}
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.platform }}
           # `path` MUST be the whole delivery staging root, never a single-product
           # glob (`build/dist/${PRODUCT}-${VERSION}-*` would silently drop a sibling
           # product while the run stayed green — Rule 15).
@@ -303,7 +316,7 @@ jobs:
   # ------------------------------------------------------------------
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
-    if: contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-test-package
     runs-on: ubuntu-latest
     env:
@@ -316,6 +329,7 @@ jobs:
       # package-manager install (Engine term mapping table).
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
           # MANDATORY for the release note: `publish` reads the ANNOTATED tag message
           # of <version> to attach as `--notes` on every asset. The default
           # fetch-depth: 1 checks out a commit and never requests `refs/tags/<v>`, so
@@ -337,7 +351,7 @@ jobs:
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
       - uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.PRODUCT }}-${{ github.ref_name }}-*
+          pattern: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-*
           merge-multiple: true
           path: build/dist/
       - name: Debug list artifacts
@@ -364,7 +378,7 @@ jobs:
             case "$f" in *.sha256) continue;; esac
             [ -f "$f" ] || continue
             [ -f "$GATE" ] || { echo "::error::ARTIFACT_GATE_SCRIPT '$GATE' not found"; exit 1; }
-            python3 "$GATE" check --file "$f" --source-tag "${{ github.ref_name }}" || rc=1
+            python3 "$GATE" check --file "$f" --source-tag "${{ github.event.inputs.RELEASE_TAG }}" || rc=1
           done
           exit $rc
       - name: Publish to KylinArtifacts (internal QA channel)
@@ -373,4 +387,4 @@ jobs:
         # selector, KylinArtifacts has no --channel flag. `publish` only reads the
         # already-staged `build/dist/` (no cross-compile), so it takes --version
         # --strict only — `--allow-cross` is a no-op here and omitted.
-        run: python3 "$SCRIPT" publish --version "${{ github.ref_name }}" --strict
+        run: python3 "$SCRIPT" publish --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
