@@ -1,0 +1,8 @@
+{
+  "modelVersion": "6.0.1",
+  "name": "kylinlogger-arkts",
+  "version": "0.1.0",
+  "description": "ArkTS (HarmonyOS / OpenHarmony) wrapper over the KylinLogger core C ABI.",
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -17,6 +17,7 @@ management. All behavior lives in [`../core`](../core) and is reached through
 | [`go/`](go/) | `cgo` | ✅ verified (`sampleWinGoTest`) |
 | [`kotlin/`](kotlin/) | Kotlin/JVM facade over the Java wrapper | ✅ verified (`sampleWinKotlinTest`) |
 | [`swift/`](swift/) | C interop (SwiftPM `KylinLoggerC` module) | ✅ verified (`sampleWinSwiftTest`) |
+| [`arkts/`](arkts/) | NAPI bridge + ArkTS facade, packaged as an `.har` | 📦 HAR build verified; runtime pending a HarmonyOS device |
 | [`jslite/`](jslite/) | — | **blocked**: needs a WASM core build (see its README) |
 
 > Directory names follow the repo's legacy naming: `ts` ≡ standard `wrappers/node`,

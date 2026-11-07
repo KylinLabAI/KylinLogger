@@ -155,6 +155,7 @@ EXTRA_VERSION_MANIFESTS = (
     "wrappers/python/pyproject.toml",
     "wrappers/python/kylinlogger/__init__.py",   # __version__ ships in the package
     "wrappers/dart/pubspec.yaml",
+    "wrappers/arkts/kylinlogger/oh-package.json5",
 )
 
 # Per-manifest extraction patterns, tried in order (the first match wins).
@@ -794,15 +795,25 @@ def _cross_linker_env(triple):
         if not root:
             fail("%s set but OHOS_SDK_ROOT is unset (native clang lives in the OHOS SDK)" % triple)
         # DevEco's SDK ships `<triple>-clang` as a POSIX launcher plus a real
-        # `clang.exe`. On a POSIX host the launcher is directly usable; on
-        # Windows it is a shell script rustc cannot exec (os error 193), and
-        # `clang.exe` would need an explicit --target/--sysroot link-arg wrapper.
+        # `clang.exe`. On a POSIX host the launcher is directly usable; on Windows
+        # it is a shell script rustc cannot exec (os error 193), so drive
+        # `clang.exe` directly with the target/sysroot link arguments.
+        #
+        # CARGO_ENCODED_RUSTFLAGS (0x1f-separated) is used instead of RUSTFLAGS
+        # because the SDK path commonly contains spaces (`C:\Program Files\...`);
+        # a space-separated RUSTFLAGS string splits `--sysroot` into extra tokens
+        # and rustc reports "multiple input filenames provided". The encoded form
+        # is passed verbatim, one argument per flag, for any path.
         launcher = Path(root) / "native" / "llvm" / "bin" / (triple + "-clang")
         if os.name == "nt":
-            fail("%s: DevEco's OHOS launcher %s is a POSIX shell script, not a Win32 "
-                 "executable (rustc exec fails with os error 193); this host needs an "
-                 "OHOS target/sysroot linker wrapper or a Linux/macOS build host"
-                 % (triple, launcher))
+            clang = Path(root) / "native" / "llvm" / "bin" / "clang.exe"
+            if not clang.is_file():
+                fail("OHOS native clang.exe not found at %s" % clang)
+            sysroot = Path(root) / "native" / "sysroot"
+            return {key: str(clang),
+                    "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(
+                        ("-Clink-arg=--target=aarch64-linux-ohos",
+                         "-Clink-arg=--sysroot=%s" % sysroot))}
         if not launcher.is_file():
             fail("OHOS native clang not found at %s" % launcher)
         return {key: str(launcher)}
