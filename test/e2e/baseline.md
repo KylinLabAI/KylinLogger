@@ -123,3 +123,35 @@ followed by `python scripts/build.py package --platform windows-x64`.
 `catalog.json` records `unmapped_fixture_cases`
 (`E2E-BST-2`, `E2E-BST-3`, `E2E-CTN-1`, `E2E-CTN-2`, `E2E-TST-2`) so a fixture
 case can never be dropped silently.
+
+## Phase 1 — desktop grid wiring (measured 2026-11-07)
+
+Phase 1 has no new bridge or core work: it makes the five existing samples run
+on the whole desktop set and moves the mask cases from SKIP to a real profile.
+
+| Change | Where | Effect |
+|---|---|---|
+| Multi-host manifests | every `test/e2e/samples/sampleWin*Test/sample.json` | `platforms` now lists `win-x64, mac-x64, mac-arm64, linux-x64, linux-arm64`. The sample code is platform-agnostic by contract (`KYLINLOGGER_DIR`/`KYLINLOGGER_LIB` only), so one manifest serves every desktop host instead of 25 duplicated `sampleMac*` / `sampleLinux*` directories. |
+| `KYLINMASK_*` reaches the samples | `test/e2e/lib/runner.py` | the pass env no longer strips `KYLINMASK_LIB`/`KYLINMASK_DIR`/`KYLINMASK_PROFILE`, so a CI-exported package makes `XL-RED-01/02` run against the real `logger-v1` profile. |
+| Fail-closed pass is explicit | `no-mask` pass in every manifest | blanks **both** `KYLINMASK_LIB` and `KYLINMASK_DIR`, so a host that sets the lib path cannot accidentally keep masking; `XL-RED-03` still proves fail-closed. |
+| Desktop CI rows | `.github/workflows/ci.yml` `e2e-core` | matrix `linux-x64` (ubuntu-latest), `mac-x64` (**macos-13**, Intel), `mac-arm64` (macos-latest), `win-x64`; each downloads its `build-test-package` artifact, unpacks into `assets/`, and calls the single entry point `test/e2e/run-core.sh`. |
+| Real mask in CI | same job, `Provision KylinMask` step | runs `python3 scripts/pull-kylinmask.py` and appends its `export KYLINMASK_DIR=…` line to `$GITHUB_ENV`; best-effort, so an unreachable host leaves the sink fail-closed and the cases SKIP with a reason. |
+
+Re-measured on the Phase 1 host (`win-x64`) after the manifest change:
+
+`python test/e2e/lib/runner.py --report %TEMP%\kylinlogger\p1-verify\report.json`
+→ `5 sample(s), 110 result(s), 85 PASS, 0 FAIL, 25 SKIP` (exit 0) — identical to
+the Phase 0 baseline, so the multi-host declaration introduces no regression.
+
+Still not measured (recorded, not assumed):
+
+- `mac-x64`, `mac-arm64`, `linux-x64` columns stay **PENDING CI**: the `e2e-core`
+  rows exist but no macOS/Linux runner is available on this host.
+- `cpp`, `go`, `kotlin`, `swift` have **no runtime sample** yet, so their desktop
+  cells stay `UM`. Local probe: `gcc`/`g++`/`clang++`/`cl` missing (Go present but
+  `cgo` needs a C compiler), `kotlinc` missing, `swift` missing. Authoring an
+  unbuildable sample would put unverified code in the tree, so those samples are
+  the one Phase 1 item left open; the CI rows above do not declare them.
+- `XL-RED-01/02` remain SKIP locally because the KylinMask package is absent here
+  (plan R-9); they become PASS/FAIL on a CI row that materializes the package.
+

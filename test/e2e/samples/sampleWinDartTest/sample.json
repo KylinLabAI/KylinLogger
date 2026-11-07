@@ -1,7 +1,7 @@
 {
   "name": "sampleWinDartTest",
   "lang": "dart",
-  "platforms": ["win-x64"],
+  "platforms": ["win-x64", "mac-x64", "mac-arm64", "linux-x64", "linux-arm64"],
   "requires": ["dart"],
   "copy": ["wrappers/dart"],
   "build": [
@@ -16,6 +16,6 @@
       "cases": ["XL-ROT-02", "XL-BST-01"] },
     { "name": "test-mode", "env": { "KYLIN_TEST_MODE": "1", "KYLIN_TEST_RUN_ID": "e2e-dart" },
       "cases": ["XL-TST-01"] },
-    { "name": "no-mask", "env": { "KYLINMASK_DIR": "" }, "cases": ["XL-RED-03"] }
+    { "name": "no-mask", "env": { "KYLINMASK_LIB": "", "KYLINMASK_DIR": "" }, "cases": ["XL-RED-03"] }
   ]
 }

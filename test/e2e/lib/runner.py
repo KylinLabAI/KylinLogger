@@ -260,12 +260,12 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
             shutil.copytree(ROOT / rel, layout / rel, dirs_exist_ok=True)
 
         env = os.environ.copy()
-        # Pass env must be hermetic: a host-level KYLINMASK_* / test-mode / log
-        # override would otherwise leak into passes that deliberately exercise
-        # fail-closed or default-destination behaviour (plan R-9, Phase 1 exports
-        # KYLINMASK_* in CI).
-        for key in ("KYLINMASK_LIB", "KYLINMASK_DIR", "KYLINMASK_PROFILE",
-                    "KYLIN_TEST_MODE", "KYLIN_TEST_RUN_ID",
+        # Pass env must be hermetic: a host-level test-mode / log override would
+        # leak into passes that deliberately exercise default-destination
+        # behaviour. KYLINMASK_* is intentionally preserved — Phase 1 exports it
+        # so XL-RED-01 runs against the real package; the `no-mask` pass blanks
+        # both KYLINMASK_LIB and KYLINMASK_DIR to prove fail-closed.
+        for key in ("KYLIN_TEST_MODE", "KYLIN_TEST_RUN_ID",
                     "KYLIN_LOG_DIR", "KYLIN_LOG_DEST", "KYLIN_LOG_LEVEL",
                     "KYLIN_CONTAINER", "KUBERNETES_SERVICE_HOST",
                     "DOCKER_CONTAINER", "KYLIN_CONFIG_DIR"):
