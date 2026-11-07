@@ -114,10 +114,10 @@ export class Logger {
   }
 
   /** Bind a trace context for the duration of `fn` (thread-local push/pop). */
-  withTrace(traceId: string, spanId: string | null, fn: () => void): void {
+  withTrace<T>(traceId: string, spanId: string | null, fn: () => T): T {
     check(native.tracePush(traceId, spanId));
     try {
-      fn();
+      return fn();
     } finally {
       native.tracePop();
     }

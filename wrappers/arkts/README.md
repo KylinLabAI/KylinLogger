@@ -19,7 +19,9 @@ wrappers/arkts/
     Index.ets                    public entry (re-exports the facade)
     src/main/module.json5        type: har
     src/main/ets/KylinLogger.ets ArkTS facade (Logger, init, coreVersion, ...)
-    src/main/cpp/napi_init.cpp   NAPI bridge over the 13 C ABI functions
+    src/main/cpp/napi_init.cpp   NAPI bridge over the 12 exported C ABI functions
+                                 (`free_string` stays internal: the bridge frees
+                                 the only owned string it returns)
     src/main/cpp/CMakeLists.txt  builds libkylinlogger_napi.so
     src/main/cpp/types/...       index.d.ts for the bridge
     src/main/cpp/libs/arm64-v8a/ core .so drop point (git-ignored)
