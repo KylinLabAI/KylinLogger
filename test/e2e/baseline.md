@@ -60,23 +60,24 @@ CI** = no runner on this host in Phase 0 (the `e2e-core` CI job exists, but
 per-platform sample sets land in Phase 1); **BLOCKED** = prerequisite missing
 (core slice / SDK / toolchain); **N/A** = the language cannot consume this SDK
 on that platform; **UM** = not measured (no sample yet, planned for the named
-phase).
+phase); **ARTIFACT** = the core slice was built and its architecture verified, but
+no sample ran on that platform.
 
 | Language | win-x64 | win-arm64 | mac-x64 | mac-arm64 | linux-x64 | linux-arm64 | ios-arm64 | android-arm64 | ohos-arm64 |
 |---|---|---|---|---|---|---|---|---|---|
-| cpp | UM (P1) | N/A | UM (P1) | UM (P1) | PENDING CI | N/A | BLOCKED (P3) | BLOCKED (P3) | BLOCKED (P4) |
-| rust | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | BLOCKED (P3) | BLOCKED (P4) |
+| cpp | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | ARTIFACT (P3) | BLOCKED (P4) |
+| rust | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | ARTIFACT (P3) | BLOCKED (P4) |
 | python | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
-| go | UM (P1) | N/A | UM (P1) | UM (P1) | PENDING CI | N/A | N/A | N/A | N/A |
+| go | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
 | node/ts | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
 | js-lite | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) |
 | arkts | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | BLOCKED (P4) |
 | dart | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | BLOCKED (P3) | BLOCKED (P4) |
-| java | **PASS** | N/A | UM (P1) | UM (P1) | PENDING CI | N/A | N/A | N/A | N/A |
-| kotlin | UM (P1) | N/A | UM (P1) | UM (P1) | PENDING CI | N/A | N/A | BLOCKED (P3) | N/A |
-| swift | N/A | N/A | UM (P1) | UM (P1) | UM (P1) | N/A | BLOCKED (P3) | N/A | N/A |
+| java | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
+| kotlin | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | BLOCKED (P3) | N/A |
+| swift | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | N/A | N/A |
 
-Per-cell evidence for the measured `win-x64` row — one report, five manifests:
+Per-cell evidence for the measured `win-x64` row — one report, nine manifests:
 
 | Language | Sample manifest | Evidence in `report-win-x64.json` |
 |---|---|---|
@@ -85,6 +86,10 @@ Per-cell evidence for the measured `win-x64` row — one report, five manifests:
 | node/ts | `test/e2e/samples/sampleWinNodeTest/sample.json` | result rows with `"lang":"node"` |
 | dart | `test/e2e/samples/sampleWinDartTest/sample.json` | result rows with `"lang":"dart"` |
 | java | `test/e2e/samples/sampleWinJavaTest/sample.json` | result rows with `"lang":"java"` |
+| cpp | `test/e2e/samples/sampleWinCppTest/sample.json` | result rows with `"lang":"cpp"` |
+| go | `test/e2e/samples/sampleWinGoTest/sample.json` | result rows with `"lang":"go"` |
+| kotlin | `test/e2e/samples/sampleWinKotlinTest/sample.json` | result rows with `"lang":"kotlin"` |
+| swift | `test/e2e/samples/sampleWinSwiftTest/sample.json` | result rows with `"lang":"swift"` |
 
 Cells in other columns are not marked PASS by assumption:
 
@@ -93,8 +98,12 @@ Cells in other columns are not marked PASS by assumption:
 - If a host has no sample manifest, the runner emits one SKIP per catalog case
   with the reason `no sample manifest for platform <host>` (exit 0; `--strict`
   exits 1). It never reports an empty result set as success.
-- `java` and `kotlin` share one JVM binding (`java.lang.foreign`); the measured
-  row is the Java sample. A Kotlin runtime sample is Phase 1 work.
+- `java` and `kotlin` share one JVM binding (`java.lang.foreign`): the Kotlin
+  facade compiles on top of the Java classes, and the Kotlin sample exercises
+  that path end to end.
+- `android-arm64` is **ARTIFACT**: `scripts/build.py --platform android-arm64`
+  produced a verified AArch64 ELF core slice, but the Android sample runs on the
+  local x86_64 emulator (`sampleAndroidCppTest`, android-x64), not on arm64.
 - `win-x64` is the only cell measured in Phase 0.
 
 ## Artifact hygiene (Phase 0 deliverable)
@@ -143,15 +152,18 @@ Re-measured on the Phase 1 host (`win-x64`) after the manifest change:
 → `5 sample(s), 110 result(s), 85 PASS, 0 FAIL, 25 SKIP` (exit 0) — identical to
 the Phase 0 baseline, so the multi-host declaration introduces no regression.
 
-Still not measured (recorded, not assumed):
+Measured on this host after the toolchains were installed:
 
-- `mac-x64`, `mac-arm64`, `linux-x64` columns stay **PENDING CI**: the `e2e-core`
-  rows exist but no macOS/Linux runner is available on this host.
-- `cpp`, `go`, `kotlin`, `swift` have **no runtime sample** yet, so their desktop
-  cells stay `UM`. Local probe: `gcc`/`g++`/`clang++`/`cl` missing (Go present but
-  `cgo` needs a C compiler), `kotlinc` missing, `swift` missing. Authoring an
-  unbuildable sample would put unverified code in the tree, so those samples are
-  the one Phase 1 item left open; the CI rows above do not declare them.
+- Desktop grid: `9 sample(s), 198 result(s), 153 PASS, 0 FAIL, 45 SKIP` (exit 0),
+  `XL-PAR-01` PASS across all nine languages. Toolchains verified locally:
+  `gcc 16.2.0` (MSYS2), `kotlinc-jvm 2.4.21`, `swift 6.4.2` (per-user install).
+- Android: SDK 35 / NDK 27.2 / `adb 1.0.41`; emulator `e2e_api35` booted
+  (`sys.boot_completed=1`); `sampleAndroidCppTest` → `22 result(s), 16 PASS,
+  0 FAIL, 6 SKIP`.
+- iOS remains impossible on this host: `xcrun`/`xcodebuild`/`simctl` absent
+  (macOS-only toolchain).
+- `mac-x64`, `mac-arm64`, `linux-x64` stay **PENDING CI**: the `e2e-core` rows
+  exist but no macOS/Linux runner is available here.
 - `XL-RED-01/02` remain SKIP locally because the KylinMask package is absent here
   (plan R-9); they become PASS/FAIL on a CI row that materializes the package.
 
