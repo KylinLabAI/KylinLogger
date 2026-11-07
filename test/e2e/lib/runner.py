@@ -42,12 +42,20 @@ ARTIFACT_SLUG = {
     "mac-arm64": "darwin-arm64",
     "linux-x64": "linux-x64",
     "linux-arm64": "linux-arm64",
+    "android-x64": "android-x64",
+    "android-arm64": "android-arm64",
+    "ohos-arm64": "ohos-arm64",
+    "ios-arm64": "ios-arm64",
 }
-LIB_DIR_OS = {"win": "windows", "mac": "darwin", "linux": "linux"}
+LIB_DIR_OS = {"win": "windows", "mac": "darwin", "linux": "linux",
+              "android": "android", "ohos": "ohos", "ios": "ios"}
 LIB_NAMES = {
     "win": ["kylinlogger.dll"],
     "mac": ["libkylinlogger.dylib"],
     "linux": ["libkylinlogger.so"],
+    "android": ["libkylinlogger.so"],
+    "ohos": ["libkylinlogger.so"],
+    "ios": ["libkylinlogger.dylib"],
 }
 
 
@@ -65,6 +73,15 @@ NORM = _load_normalize()
 
 
 def host_platform() -> str:
+    """Platform the harness runs FOR.
+
+    KYLIN_E2E_PLATFORM overrides detection so a desktop host can drive a
+    connected device (e.g. `KYLIN_E2E_PLATFORM=android-x64` runs the Android
+    samples on a local emulator); unset, it is the host's own slug.
+    """
+    override = os.environ.get("KYLIN_E2E_PLATFORM")
+    if override:
+        return override
     system = sys.platform
     osname = "win" if system.startswith("win") else "mac" if system == "darwin" else "linux"
     machine = platform.machine().lower()
@@ -247,7 +264,7 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
         reason = f"missing toolchain: {', '.join(missing)}"
         return ([{"case": cid, "lang": lang, "platform": platform_name, "status": "SKIP",
                   "detail": reason} for cid in case_ids], notes)
-    if not artifact_env:
+    if not artifact_env and manifest.get("core") != "self":
         return ([{"case": cid, "lang": lang, "platform": platform_name, "status": "SKIP",
                   "detail": f"no core artifact: {artifact_note}"} for cid in case_ids], notes)
 

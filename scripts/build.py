@@ -721,7 +721,12 @@ def _cargo_release(config):
 
 
 def _rust_triple(platform_slug):
-    """Rust target triple for a non-host-native slug ('': use the host default)."""
+    """Rust target triple for a non-host-native slug ('': use the host default).
+
+    Every mobile slug is mapped (R-1): an absent mapping used to fall through to
+    '' and silently stage a HOST binary under a target-named slice. A mapped
+    triple with no cross toolchain now fails at the linker instead.
+    """
     if platform_slug == "any":
         return ""
     os_name, _, arch = platform_slug.partition("-")
@@ -730,7 +735,78 @@ def _rust_triple(platform_slug):
         ("darwin", "arm64"): "aarch64-apple-darwin",
         ("linux", "x64"): "x86_64-unknown-linux-gnu",
         ("linux", "arm64"): "aarch64-unknown-linux-gnu",
+        ("ios", "arm64"): "aarch64-apple-ios",
+        ("android", "arm64"): "aarch64-linux-android",
+        ("android", "x64"): "x86_64-linux-android",
+        ("ohos", "arm64"): "aarch64-unknown-linux-ohos",
     }.get((os_name, arch), "")
+
+
+def _android_ndk():
+    """Locate the Android NDK (env contract first, then the SDK's `ndk/` set)."""
+    for key in ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"):
+        root = os.environ.get(key)
+        if root and Path(root).is_dir():
+            return Path(root)
+    for key in ("ANDROID_SDK_ROOT", "ANDROID_HOME"):
+        sdk = os.environ.get(key)
+        if sdk and (Path(sdk) / "ndk").is_dir():
+            versions = sorted(item for item in (Path(sdk) / "ndk").iterdir() if item.is_dir())
+            if versions:
+                return versions[-1]
+    return None
+
+
+def _ndk_clang(ndk, triple):
+    """NDK clang launcher for a Rust android triple (None when the NDK is absent)."""
+    prebuilt = ndk / "toolchains" / "llvm" / "prebuilt"
+    if not prebuilt.is_dir():
+        return None
+    hosts = sorted(item for item in prebuilt.iterdir() if item.is_dir())
+    if not hosts:
+        return None
+    machine = {"aarch64-linux-android": "aarch64-linux-android21-clang",
+               "x86_64-linux-android": "x86_64-linux-android21-clang"}.get(triple)
+    if machine is None:
+        return None
+    suffix = ".cmd" if os.name == "nt" else ""
+    candidate = hosts[-1] / "bin" / (machine + suffix)
+    return candidate if candidate.is_file() else None
+
+
+def _cross_linker_env(triple):
+    """cargo env for a cross triple: the C toolchain the target must be linked with."""
+    if not triple:
+        return {}
+    key = "CARGO_TARGET_%s_LINKER" % triple.replace("-", "_").upper()
+    if triple.endswith("-linux-android"):
+        ndk = _android_ndk()
+        if not ndk:
+            fail("%s set but no Android NDK found; set ANDROID_NDK_HOME or "
+                 "ANDROID_SDK_ROOT (the SDK's ndk/ set)" % triple)
+        clang = _ndk_clang(ndk, triple)
+        if not clang:
+            fail("Android NDK at %s has no clang for %s" % (ndk, triple))
+        return {key: str(clang),
+                "CC_%s" % triple.replace("-", "_"): str(clang)}
+    if triple.endswith("-linux-ohos"):
+        root = os.environ.get("OHOS_SDK_ROOT")
+        if not root:
+            fail("%s set but OHOS_SDK_ROOT is unset (native clang lives in the OHOS SDK)" % triple)
+        # DevEco's SDK ships `<triple>-clang` as a POSIX launcher plus a real
+        # `clang.exe`. On a POSIX host the launcher is directly usable; on
+        # Windows it is a shell script rustc cannot exec (os error 193), and
+        # `clang.exe` would need an explicit --target/--sysroot link-arg wrapper.
+        launcher = Path(root) / "native" / "llvm" / "bin" / (triple + "-clang")
+        if os.name == "nt":
+            fail("%s: DevEco's OHOS launcher %s is a POSIX shell script, not a Win32 "
+                 "executable (rustc exec fails with os error 193); this host needs an "
+                 "OHOS target/sysroot linker wrapper or a Linux/macOS build host"
+                 % (triple, launcher))
+        if not launcher.is_file():
+            fail("OHOS native clang not found at %s" % launcher)
+        return {key: str(launcher)}
+    return {}
 
 
 def _core_lib_names(platform_slug=None):
@@ -784,7 +860,8 @@ def _build_core(cargo_target, platform_slug, config):
     # an app repo creates, and it is what the workflows cache); leaving CARGO_HOME
     # at ~/.cargo would re-download the registry on every run.
     _run(cmd, env={"CARGO_TARGET_DIR": str(cargo_target),
-                   "CARGO_HOME": str(_tool_cache("cargo"))})
+                   "CARGO_HOME": str(_tool_cache("cargo")),
+                   **_cross_linker_env(triple)})
     lib = _find_core_lib(cargo_target, platform_slug, config)
     if lib is None:
         fail("core library missing after `cargo build` under %s"
