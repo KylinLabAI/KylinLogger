@@ -230,14 +230,16 @@ because the Windows host row excludes iOS.
 
 - `python scripts/build.py --config release build --lang rust --platform ohos-arm64 --allow-cross`
   → exit 0, stages `kylinlogger-v0.1.0-ohos-arm64.tar.gz`; the staged core is
-  ELF64 / DYN / AArch64, 910,904 bytes. On Windows the script drives DevEco's
+  ELF64 / DYN / AArch64 (~911 KB; the exact byte count varies with the embedded
+  build path). On Windows the script drives DevEco's
   `native/llvm/bin/clang.exe` with `--target=aarch64-linux-ohos` and
   `--sysroot=<sdk>/native/sysroot` through `CARGO_ENCODED_RUSTFLAGS`, so SDK paths
   with spaces no longer split.
 - `wrappers/arkts` (PR !15): NAPI bridge with 12 exports over the 13 C ABI
   functions (`free_string` stays internal because the bridge frees the only owned
   string it returns), ArkTS facade, and the DevEco HAR module. `hvigorw assembleHar`
-  → `BUILD SUCCESSFUL`; the 762,539-byte HAR contains
+  → `BUILD SUCCESSFUL`; the HAR (~762.6 KB, gzip timestamps shift the exact
+  size) contains
   `package/libs/arm64-v8a/{libkylinlogger.so, libkylinlogger_napi.so,
   libc++_shared.so}`.
 - `arkts` is not a `build.py` language: the HAR is assembled by `hvigorw`, matching
