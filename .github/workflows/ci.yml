@@ -139,58 +139,97 @@ jobs:
         run: python3 "$SCRIPT" test --lang "${{ matrix.langs }}" --version "${{ github.event.inputs.RELEASE_TAG }}" --strict
 
   # ------------------------------------------------------------------
-  # E2E core gate — skip-until-present placeholder.
-  # KylinLogger is an SDK: it ships a native library + bindings, not an app
-  # binary. The Phase 0 harness (`test/e2e/run-core.sh`) and its single
-  # comparator (`test/e2e/lib/runner.py`) are in the repo; per-platform sample
-  # manifests (`sampleMac*` / `sampleLinux*`) land in Phase 1. The job probes
-  # for the script first and no-ops when it is absent; on a host without a
-  # sample manifest the runner reports one reasoned SKIP per case instead of a
-  # false pass. (The `test` job above already exercises every binding against
-  # the REAL core binary, which is the integration gate today.)
+  # E2E core gate — one row per desktop platform, ONE entry point.
+  # The harness (`test/e2e/run-core.sh`) and its single comparator
+  # (`test/e2e/lib/runner.py`) own case selection, artifact resolution and
+  # normalization: the YAML below downloads the release-shaped package, exports
+  # the KylinMask package dir, and calls the script — it never inlines a
+  # per-language command (plan R-14). A row with no manifest for a language
+  # reports one reasoned SKIP per case (and `--strict` turns every SKIP fatal),
+  # so a missing toolchain can never masquerade as PASS.
+  #
+  # `macos-13` is the Intel image: `macos-latest` is arm64-only, so mac-x64 was
+  # never exercised before Phase 1 (plan §5.1).
   # ------------------------------------------------------------------
   e2e-core:
-    name: E2E core gate
+    name: E2E core gate (${{ matrix.platform }})
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     needs: build-test-package
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # `artifact` is the build-test-package slug (SSoT <os>-<arch>);
+          # `platform` is the harness slug used by the sample manifests.
+          - os: ubuntu-latest
+            artifact: linux-x64
+            platform: linux-x64
+          - os: macos-13
+            artifact: darwin-x64
+            platform: mac-x64
+          - os: macos-latest
+            artifact: darwin-arm64
+            platform: mac-arm64
+          - os: windows-latest
+            artifact: windows-x64
+            platform: win-x64
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.RELEASE_TAG }}
-      - name: Probe for an E2E core script
-        id: probe
-        shell: bash
-        run: |
-          if [ -x test/e2e/run-core.sh ] || [ -x tests/e2e/run-core.sh ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "test/e2e/run-core.sh (and tests/e2e/run-core.sh) not present — skipping the E2E core gate."
-          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Download the release-shaped core package
-        if: steps.probe.outputs.present == 'true'
         uses: actions/download-artifact@v4
         with:
-          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-linux-x64
+          name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact }}
           path: assets
+      - name: Provision KylinMask (real redaction for XL-RED-01/02)
+        # The harness deliberately does NOT strip KYLINMASK_* from the child
+        # env, so exporting KYLINMASK_DIR here is what makes XL-RED-01/02 run
+        # against the published `logger-v1` profile instead of skipping under
+        # fail-closed. `pull-kylinmask.py` prints the export line; appending it
+        # to $GITHUB_ENV makes it visible to every later step. Best-effort: when
+        # the package cannot be materialized the sink stays FAIL-CLOSED and the
+        # harness reports a reasoned SKIP — never a raw fallback.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" "${RUNNER_TEMP}/KylinArtifacts"
+          python3 scripts/pull-kylinmask.py > "${RUNNER_TEMP}/kylinmask.out" 2>&1 || \
+            echo "::warning::KylinMask pull failed — redaction stays FAIL-CLOSED (values '***')"
+          grep -E '^export KYLINMASK_' "${RUNNER_TEMP}/kylinmask.out" >> "$GITHUB_ENV" || true
+        env:
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
       - name: Run E2E core suite
-        if: steps.probe.outputs.present == 'true'
+        # `shell: bash` is REQUIRED on the windows row: pwsh cannot expand the
+        # `shopt`/`for asset in` shape below, and `tar` on the Windows image's
+        # Git Bash handles the .tar.gz slice.
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
-          for asset in assets/*; do
+          for asset in assets/*.tar.gz assets/*.tgz assets/*.zip; do
             case "$asset" in
               *.tar.gz|*.tgz) tar -xzf "$asset" -C assets ;;
               *.zip)          unzip -q "$asset" -d assets ;;
             esac
           done
-          if [ -x test/e2e/run-core.sh ]; then
-            test/e2e/run-core.sh
-          else
-            tests/e2e/run-core.sh
-          fi
+          test/e2e/run-core.sh
 
   # ------------------------------------------------------------------
   # Test packages — release-shaped build per platform. Each `-<language>-any`
