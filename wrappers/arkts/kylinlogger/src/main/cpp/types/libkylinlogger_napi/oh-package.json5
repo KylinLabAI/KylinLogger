@@ -1,0 +1,7 @@
+{
+  "name": "libkylinlogger_napi.so",
+  "version": "0.1.0",
+  "description": "KylinLogger NAPI bridge type declarations.",
+  "types": "./index.d.ts",
+  "dependencies": {}
+}

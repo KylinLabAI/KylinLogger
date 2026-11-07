@@ -1,0 +1,9 @@
+{
+  "name": "@kylinlab/kylinlogger",
+  "version": "0.1.0",
+  "description": "ArkTS wrapper over the KylinLogger core C ABI (NAPI bridge).",
+  "main": "Index.ets",
+  "author": "KylinLab",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}
