@@ -1,0 +1,9 @@
+name: sample_win_dart_test
+description: KylinLogger E2E sample (Dart) — asserts on output only.
+publish_to: none
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  kylinlogger:
+    path: ../../../../wrappers/dart

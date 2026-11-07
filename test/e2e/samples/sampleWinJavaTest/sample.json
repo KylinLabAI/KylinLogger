@@ -1,0 +1,23 @@
+{
+  "name": "sampleWinJavaTest",
+  "lang": "java",
+  "platforms": ["win-x64"],
+  "requires": ["java", "javac"],
+  "copy": ["wrappers/java"],
+  "build": [
+    ["javac", "--release", "21", "--enable-preview", "-d", "build/classes",
+     "../../../../wrappers/java/src/main/java/ai/kylinlab/kylinlogger/KylinLogger.java",
+     "src/E2E.java"]
+  ],
+  "run": ["java", "--enable-preview", "--enable-native-access=ALL-UNNAMED", "-cp", "build/classes", "E2E"],
+  "repeat": 2,
+  "timeout": 300,
+  "passes": [
+    { "name": "default" },
+    { "name": "env", "env": { "KYLIN_LOG_DIR": "{run_dir}/custom-logs" },
+      "cases": ["XL-ROT-02", "XL-BST-01"] },
+    { "name": "test-mode", "env": { "KYLIN_TEST_MODE": "1", "KYLIN_TEST_RUN_ID": "e2e-java" },
+      "cases": ["XL-TST-01"] },
+    { "name": "no-mask", "env": { "KYLINMASK_DIR": "" }, "cases": ["XL-RED-03"] }
+  ]
+}

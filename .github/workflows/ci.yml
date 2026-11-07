@@ -141,10 +141,13 @@ jobs:
   # ------------------------------------------------------------------
   # E2E core gate — skip-until-present placeholder.
   # KylinLogger is an SDK: it ships a native library + bindings, not an app
-  # binary, and there is no `test/e2e/run-core.sh` in the repo yet. The job
-  # probes for the script first and no-ops when it is absent, so devs are never
-  # forced to change code for CI. (The `test` job above already exercises every
-  # binding against the REAL core binary, which is the integration gate today.)
+  # binary. The Phase 0 harness (`test/e2e/run-core.sh`) and its single
+  # comparator (`test/e2e/lib/runner.py`) are in the repo; per-platform sample
+  # manifests (`sampleMac*` / `sampleLinux*`) land in Phase 1. The job probes
+  # for the script first and no-ops when it is absent; on a host without a
+  # sample manifest the runner reports one reasoned SKIP per case instead of a
+  # false pass. (The `test` job above already exercises every binding against
+  # the REAL core binary, which is the integration gate today.)
   # ------------------------------------------------------------------
   e2e-core:
     name: E2E core gate

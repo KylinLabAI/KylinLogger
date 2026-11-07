@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Canonicalize an emitted KylinLogger JSON line for cross-language comparison.
+
+Plan §4.1: parse JSON, key-sort, replace `timestamp` with `<TS>` and
+`device_id` with `<DEVICE_ID>` (envelope level only), drop nothing else, then
+hash the canonical line with sha256.
+
+Usage:
+    python test/e2e/lib/normalize [--digest] [FILE]   # stdin when FILE is omitted
+
+The file has no .py extension on purpose (the plan names it `lib/normalize`);
+`python <path>` executes it regardless of the suffix.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from typing import Any
+
+PLACEHOLDERS = {"timestamp": "<TS>", "device_id": "<DEVICE_ID>"}
+ENVELOPE_KEYS = ("level", "service", "message")
+
+
+def is_envelope(value: Any) -> bool:
+    """True for a log envelope (as opposed to a nested `fields` object).
+
+    Evidence is either one envelope or a list of them, so the placeholder
+    substitution must fire on every envelope element — not only on the outermost
+    value. Nested `fields` objects are never envelopes, so their own
+    `timestamp` / `device_id` keys stay untouched.
+    """
+    return isinstance(value, dict) and all(key in value for key in ENVELOPE_KEYS)
+
+
+def canonical(value: Any) -> Any:
+    """Return a JSON value with the envelope placeholders substituted."""
+    if isinstance(value, dict):
+        envelope = is_envelope(value)
+        out = {}
+        for key, item in value.items():
+            if envelope and key in PLACEHOLDERS:
+                out[key] = PLACEHOLDERS[key]
+            elif isinstance(item, (dict, list)):
+                out[key] = canonical(item)
+            else:
+                out[key] = item
+        return out
+    if isinstance(value, list):
+        return [canonical(item) for item in value]
+    return value
+
+
+def canonical_json(value: Any) -> str:
+    """Canonical, key-sorted, compact JSON text (the digest input)."""
+    return json.dumps(canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def digest(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def main(argv: list[str]) -> int:
+    args = list(argv[1:])
+    as_digest = "--digest" in args
+    if as_digest:
+        args.remove("--digest")
+    raw = open(args[0], encoding="utf-8").read() if args else sys.stdin.read()
+    value = json.loads(raw)
+    sys.stdout.write((digest(value) if as_digest else canonical_json(value)) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
