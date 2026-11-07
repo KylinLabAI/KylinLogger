@@ -65,17 +65,17 @@ no sample ran on that platform.
 
 | Language | win-x64 | win-arm64 | mac-x64 | mac-arm64 | linux-x64 | linux-arm64 | ios-arm64 | android-arm64 | ohos-arm64 |
 |---|---|---|---|---|---|---|---|---|---|
-| cpp | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | ARTIFACT (P3) | BLOCKED (P4) |
-| rust | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | ARTIFACT (P3) | BLOCKED (P4) |
+| cpp | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
+| rust | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
 | python | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
 | go | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
 | node/ts | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
 | js-lite | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) |
-| arkts | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | BLOCKED (P4) |
-| dart | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | BLOCKED (P3) | BLOCKED (P4) |
+| arkts | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | ARTIFACT (P4) |
+| dart | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | BLOCKED (P3) | ARTIFACT (P4) |
 | java | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
 | kotlin | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | BLOCKED (P3) | N/A |
-| swift | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | BLOCKED (P3) | N/A | N/A |
+| swift | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | N/A | N/A |
 
 Per-cell evidence for the measured `win-x64` row — one report, nine manifests:
 
@@ -104,6 +104,11 @@ Cells in other columns are not marked PASS by assumption:
 - `android-arm64` is **ARTIFACT**: `scripts/build.py --platform android-arm64`
   produced a verified AArch64 ELF core slice, but the Android sample runs on the
   local x86_64 emulator (`sampleAndroidCppTest`, android-x64), not on arm64.
+- `ios-arm64` and `ohos-arm64` are **ARTIFACT**: the core slices were built and
+  their architectures verified (Mach-O arm64 / arm64-sim / x86_64 archives, and an
+  OHOS AArch64 `.so` plus the assembled `.har`), but no sample ran — there is no
+  Apple toolchain here and `hdc list targets` is `[Empty]`. The iOS slices are
+  built outside `build.py`, whose Windows host row excludes iOS (Engine §3).
 - `win-x64` is the only cell measured in Phase 0.
 
 ## Artifact hygiene (Phase 0 deliverable)
@@ -160,10 +165,83 @@ Measured on this host after the toolchains were installed:
 - Android: SDK 35 / NDK 27.2 / `adb 1.0.41`; emulator `e2e_api35` booted
   (`sys.boot_completed=1`); `sampleAndroidCppTest` → `22 result(s), 16 PASS,
   0 FAIL, 6 SKIP`.
-- iOS remains impossible on this host: `xcrun`/`xcodebuild`/`simctl` absent
-  (macOS-only toolchain).
+- iOS: no sample can run here (`xcrun`/`xcodebuild`/`xcode-select`/`simctl` absent),
+  but all three core static slices now build and are arch-verified on this host —
+  see "Post-reboot re-verification (2026-11-08)" below.
 - `mac-x64`, `mac-arm64`, `linux-x64` stay **PENDING CI**: the `e2e-core` rows
   exist but no macOS/Linux runner is available here.
 - `XL-RED-01/02` remain SKIP locally because the KylinMask package is absent here
   (plan R-9); they become PASS/FAIL on a CI row that materializes the package.
+
+## Post-reboot re-verification (2026-11-08)
+
+The host was rebooted after the Phase 1 run. Two regressions appeared and were
+repaired; the desktop grid and the Android sample were then re-run to prove no
+drift.
+
+| Item | Measured |
+|---|---|
+| Go sample regression | `runtime/cgo: gcc: exit status 1`. `C:\msys64\mingw64\x86_64-w64-mingw32\bin\as.exe` aborted (`0xC0000139` / DLL-not-found) because machine-PATH directories (Intel WiFi `zlib1.dll`, `android-sdk\platform-tools\libwinpthread-1.dll`) shadowed MSYS2's DLLs before MSYS2's PATH entry. Repaired by copying MSYS2's `libwinpthread-1.dll`, `libintl-8.dll`, `libiconv-2.dll`, `zlib1.dll`, `libgcc_s_seh-1.dll` into `x86_64-w64-mingw32\bin` (application-directory search wins over PATH); verified with `gcc -c` and `as --version` → `GNU assembler (GNU Binutils) 2.47`. |
+| Rust sample regression | `build cargo: rc=101`, `failed to read ...\itoa-1.0.18\Cargo.toml` — a half-unpacked crate in `%TEMP%\kylinlogger\caches\cargo\registry` left by concurrent cargo runs. Repaired by deleting that registry cache and rebuilding (1m01s). |
+| Desktop grid (re-run) | `9 sample(s), 198 result(s), 153 PASS, 0 FAIL, 45 SKIP` (exit 0); `XL-PAR-01` PASS across all nine languages — identical to Phase 1. |
+| Android (re-run) | emulator `e2e_api35` booted headless, then `KYLIN_E2E_PLATFORM=android-x64 sampleAndroidCppTest` → `22 result(s), 16 PASS, 0 FAIL, 6 SKIP`. |
+
+### P2 — js-lite / WASM (blocker measured, not assumed)
+
+Both WebAssembly targets fail in the core's own source, before any wrapper exists:
+
+- `cargo build --manifest-path core/Cargo.toml --target wasm32-unknown-unknown --release`
+  and the same command with `--target wasm32-wasip1` (`rustup target add
+  wasm32-wasip1`) both report `error[E0432]` at `core/src/redaction_sink.rs:15`:
+  libloading 0.8.9 exports `Library`/`Symbol` only under
+  `#[cfg(any(unix, windows, libloading_docs))]` (`src/lib.rs:52`). A WASI shell does
+  not bypass the gate.
+- Next core sites that must move in the same change: `core/src/async_queue.rs:76`
+  (`std::thread::Builder::new()`), `:128` (`thread::sleep`), `destinations.rs:6,105`
+  (`std::fs`, `OpenOptions`), `device_id.rs:57` and `path_resolver.rs:109`
+  (`fs::create_dir_all`), `redaction_sink.rs:157` (`std::fs::read_to_string`).
+
+Evidence and the required core changes are recorded in `wrappers/jslite/README.md`
+(PR !14). The WASM port stays outside this plan's code scope.
+
+### P3 — iOS (core slices now build on Windows)
+
+`cargo rustc --manifest-path core/Cargo.toml --release --crate-type staticlib`
+succeeds for all three targets on this host:
+
+| Target | `llvm-objdump -f` | Archive size |
+|---|---|---|
+| `aarch64-apple-ios` | `file format mach-o arm64` | 18,597,808 |
+| `aarch64-apple-ios-sim` | `file format mach-o arm64` | 18,595,632 |
+| `x86_64-apple-ios` | `file format mach-o 64-bit x86-64` | 18,553,960 |
+
+`llvm-nm --defined-only` shows the exported `_kylinlogger_*` C ABI symbols. A full
+`cargo build` (cdylib + staticlib) still fails only at link time: MSYS2 `cc` rejects
+`-target arm64-apple-ios10.0.0`, i.e. there is no Darwin linker or Apple SDK.
+Re-checked on this host: `xcrun`, `xcodebuild`, `xcode-select`, `simctl` → all
+`NOT FOUND`.
+
+Residual dependency: macOS + Xcode to build/link the Swift sample, to run it in a
+simulator, and to assemble/validate the XCFramework. Producing the slices is
+host-feasible; shipping them through `build.py` needs an Engine §3 matrix decision
+because the Windows host row excludes iOS.
+
+### P4 — OHOS / ArkTS (delivered to the device boundary)
+
+- `python scripts/build.py --config release build --lang rust --platform ohos-arm64 --allow-cross`
+  → exit 0, stages `kylinlogger-v0.1.0-ohos-arm64.tar.gz`; the staged core is
+  ELF64 / DYN / AArch64, 910,904 bytes. On Windows the script drives DevEco's
+  `native/llvm/bin/clang.exe` with `--target=aarch64-linux-ohos` and
+  `--sysroot=<sdk>/native/sysroot` through `CARGO_ENCODED_RUSTFLAGS`, so SDK paths
+  with spaces no longer split.
+- `wrappers/arkts` (PR !15): NAPI bridge with 12 exports over the 13 C ABI
+  functions (`free_string` stays internal because the bridge frees the only owned
+  string it returns), ArkTS facade, and the DevEco HAR module. `hvigorw assembleHar`
+  → `BUILD SUCCESSFUL`; the 762,539-byte HAR contains
+  `package/libs/arm64-v8a/{libkylinlogger.so, libkylinlogger_napi.so,
+  libc++_shared.so}`.
+- `arkts` is not a `build.py` language: the HAR is assembled by `hvigorw`, matching
+  the plan's ohpm packaging.
+- Residual: `hdc list targets` → `[Empty]` — no HarmonyOS device/emulator, so the
+  ArkTS sample run is device-bound.
 
