@@ -1,0 +1,13 @@
+[package]
+name = "sample-win-rust-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "sample-win-rust-test"
+path = "src/main.rs"
+
+[dependencies]
+kylinlogger = { path = "../../../../wrappers/rust" }
+serde_json = "1"

@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "generated_from": "test/fixtures/conformance.json",
+  "fixture_version": 1,
+  "service": "conformance-svc",
+  "profile": "logger-v1",
+  "unmapped_fixture_cases": [
+    "E2E-BST-2",
+    "E2E-BST-3",
+    "E2E-CTN-1",
+    "E2E-CTN-2",
+    "E2E-TST-2"
+  ],
+  "cases": [
+    {
+      "id": "XL-CORE-01",
+      "fixture": null,
+      "category": "core",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-ENV-01",
+      "fixture": "E2E-ENV-1",
+      "category": "envelope",
+      "severity": "core",
+      "parity": true,
+      "evidence_required": true,
+      "expected_digest": "ee9711f7e04c6bf6f3369a13dcf480128f495899a595ef070e31bd608148a6d5"
+    },
+    {
+      "id": "XL-ENV-02",
+      "fixture": "E2E-ENV-2",
+      "category": "envelope",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": true,
+      "expected_digest": "c73a285d2b13757cff6ed43c456a4d2dfeb92cc0f3707193c7d289c45723c915"
+    },
+    {
+      "id": "XL-LVL-01",
+      "fixture": "E2E-LVL-1",
+      "category": "level-gate",
+      "severity": "core",
+      "parity": true,
+      "evidence_required": true,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-LVL-02",
+      "fixture": "E2E-LVL-2",
+      "category": "level-gate",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-LVL-03",
+      "fixture": "E2E-LVL-3",
+      "category": "level-gate",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-TRC-01",
+      "fixture": "E2E-TRC-1",
+      "category": "trace-context",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-TRC-02",
+      "fixture": "E2E-TRC-3",
+      "category": "trace-context",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-DEV-01",
+      "fixture": "E2E-DEV-1",
+      "category": "device-id",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": true,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-DEV-02",
+      "fixture": "E2E-DEV-2",
+      "category": "device-id",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-RED-01",
+      "fixture": "E2E-RED-1",
+      "category": "redaction",
+      "severity": "core",
+      "parity": true,
+      "evidence_required": true,
+      "expected_digest": "c0536fa42bdff647b57ea5e2b7de4ce9a0a33bc8f23941d61fdd5f33b0e0bb87"
+    },
+    {
+      "id": "XL-RED-02",
+      "fixture": "E2E-RED-2",
+      "category": "redaction",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-RED-03",
+      "fixture": "E2E-RED-3",
+      "category": "redaction",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-QUE-01",
+      "fixture": "E2E-QUE-1",
+      "category": "async-queue",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-QUE-02",
+      "fixture": "E2E-QUE-2",
+      "category": "async-queue",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-ROT-01",
+      "fixture": "E2E-ROT-1",
+      "category": "destinations-rotation",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-ROT-02",
+      "fixture": "E2E-ROT-2",
+      "category": "destinations-rotation",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-TST-01",
+      "fixture": "E2E-TST-1",
+      "category": "test-mode",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-BST-01",
+      "fixture": "E2E-BST-1",
+      "category": "adapter-bootstrap",
+      "severity": "core",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-ERR-01",
+      "fixture": null,
+      "category": "error-handling",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-LIFE-01",
+      "fixture": null,
+      "category": "lifecycle",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
+      "id": "XL-PAR-01",
+      "fixture": null,
+      "category": "parity",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    }
+  ]
+}

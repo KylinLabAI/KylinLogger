@@ -33,6 +33,8 @@ type TracePushFn = unsafe extern "C" fn(*const c_char, *const c_char) -> i32;
 type TracePopFn = unsafe extern "C" fn() -> i32;
 type LastErrFn = unsafe extern "C" fn() -> *mut c_char;
 type FreeStrFn = unsafe extern "C" fn(*mut c_char);
+type VersionFn = unsafe extern "C" fn() -> *const c_char;
+type PropHeaderFn = unsafe extern "C" fn() -> *const c_char;
 
 /// Wrapper error (maps the core's `i32` codes).
 #[derive(Debug)]
@@ -96,6 +98,8 @@ struct Core {
     trace_pop: TracePopFn,
     last_err: LastErrFn,
     free_str: FreeStrFn,
+    version: VersionFn,
+    prop_header: PropHeaderFn,
     _lib: Library,
 }
 
@@ -140,9 +144,11 @@ impl Core {
         let trace_pop = *lib.get::<TracePopFn>(b"kylinlogger_trace_pop").map_err(miss)?;
         let last_err = *lib.get::<LastErrFn>(b"kylinlogger_last_error_message").map_err(miss)?;
         let free_str = *lib.get::<FreeStrFn>(b"kylinlogger_free_string").map_err(miss)?;
+        let version = *lib.get::<VersionFn>(b"kylinlogger_version").map_err(miss)?;
+        let prop_header = *lib.get::<PropHeaderFn>(b"kylinlogger_propagation_header").map_err(miss)?;
         Ok(Core {
             create, destroy, log, child, set_level, flush,
-            queue_dropped, trace_push, trace_pop, last_err, free_str, _lib: lib,
+            queue_dropped, trace_push, trace_pop, last_err, free_str, version, prop_header, _lib: lib,
         })
     }
 
@@ -297,6 +303,25 @@ fn check(core: &Core, rc: i32) -> Result<(), Error> {
     } else {
         Err(Error { code: rc, message: core.last_error() })
     }
+}
+
+/// Core version string (mirror of `kylinlogger_version`; static, do not free).
+pub fn core_version() -> Result<String, Error> {
+    let core = core()?;
+    static_text(unsafe { (core.version)() })
+}
+
+/// Propagated trace header name (mirror of `kylinlogger_propagation_header`).
+pub fn propagation_header() -> Result<String, Error> {
+    let core = core()?;
+    static_text(unsafe { (core.prop_header)() })
+}
+
+fn static_text(ptr: *const c_char) -> Result<String, Error> {
+    if ptr.is_null() {
+        return Err(Error { code: -1, message: "null string from core".into() });
+    }
+    Ok(unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
 }
 
 /// Bootstrap a logger. Glue over `kylinlogger_create`.

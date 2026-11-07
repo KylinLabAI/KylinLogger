@@ -1,0 +1,19 @@
+{
+  "name": "sampleWinPythonTest",
+  "lang": "python",
+  "platforms": ["win-x64"],
+  "requires": ["python"],
+  "copy": ["wrappers/python"],
+  "build": [],
+  "run": ["python", "sample.py"],
+  "repeat": 2,
+  "timeout": 300,
+  "passes": [
+    { "name": "default" },
+    { "name": "env", "env": { "KYLIN_LOG_DIR": "{run_dir}/custom-logs" },
+      "cases": ["XL-ROT-02", "XL-BST-01"] },
+    { "name": "test-mode", "env": { "KYLIN_TEST_MODE": "1", "KYLIN_TEST_RUN_ID": "e2e-python" },
+      "cases": ["XL-TST-01"] },
+    { "name": "no-mask", "env": { "KYLINMASK_DIR": "" }, "cases": ["XL-RED-03"] }
+  ]
+}

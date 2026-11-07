@@ -1,0 +1,21 @@
+{
+  "name": "sampleWinNodeTest",
+  "lang": "node",
+  "platforms": ["win-x64"],
+  "requires": ["node", "npm"],
+  "copy": ["wrappers/ts"],
+  "build": [
+    ["npm", "install", "--no-audit", "--no-fund", "--prefix", "{repo}/wrappers/ts"]
+  ],
+  "run": ["node", "sample.mjs"],
+  "repeat": 2,
+  "timeout": 300,
+  "passes": [
+    { "name": "default" },
+    { "name": "env", "env": { "KYLIN_LOG_DIR": "{run_dir}/custom-logs" },
+      "cases": ["XL-ROT-02", "XL-BST-01"] },
+    { "name": "test-mode", "env": { "KYLIN_TEST_MODE": "1", "KYLIN_TEST_RUN_ID": "e2e-node" },
+      "cases": ["XL-TST-01"] },
+    { "name": "no-mask", "env": { "KYLINMASK_DIR": "" }, "cases": ["XL-RED-03"] }
+  ]
+}
