@@ -13,10 +13,10 @@ management. All behavior lives in [`../core`](../core) and is reached through
 | [`ts/`](ts/) | `koffi` (Node FFI, no compile) | ✅ verified |
 | [`dart/`](dart/) | `dart:ffi` | ✅ verified |
 | [`java/`](java/) | `java.lang.foreign` (FFM, JDK 21 preview) | ✅ verified |
-| [`cpp/`](cpp/) | header-only RAII + direct link to the C ABI | source (needs a C/C++ toolchain) |
-| [`go/`](go/) | `cgo` | source (needs a Go toolchain) |
-| [`kotlin/`](kotlin/) | Kotlin/JVM facade over the Java wrapper | source only (needs `kotlinc`) |
-| [`swift/`](swift/) | C interop (SwiftPM `KylinLoggerC` module) | source only (needs Swift) |
+| [`cpp/`](cpp/) | header-only RAII + direct link to the C ABI | ✅ verified (`sampleWinCppTest`) |
+| [`go/`](go/) | `cgo` | ✅ verified (`sampleWinGoTest`) |
+| [`kotlin/`](kotlin/) | Kotlin/JVM facade over the Java wrapper | ✅ verified (`sampleWinKotlinTest`) |
+| [`swift/`](swift/) | C interop (SwiftPM `KylinLoggerC` module) | ✅ verified (`sampleWinSwiftTest`) |
 | [`jslite/`](jslite/) | — | **blocked**: needs a WASM core build (see its README) |
 
 > Directory names follow the repo's legacy naming: `ts` ≡ standard `wrappers/node`,
@@ -34,6 +34,9 @@ management. All behavior lives in [`../core`](../core) and is reached through
   smoke — §4 rule 2.
 - The wrapper never re-implements redaction, envelope, levels, trace, device id,
   destinations, or rotation.
+- ABI limitation: strings cross the boundary as UTF-8, NUL-terminated
+  ([`../include/kylinlogger.h`](../include/kylinlogger.h)), so a value containing
+  an embedded NUL truncates at that byte. No wrapper may pass one to the core.
 
 ## Testing
 
@@ -52,7 +55,10 @@ A wrapper whose toolchain is missing SKIPs **loudly** (never a silent pass);
 `--strict` makes both a missing toolchain and any un-verifiable declared piece
 fatal, which is why every CI call carries it.
 
-Verification level per binding: `rust`/`python`/`ts`/`dart`/`java` run a runtime
-smoke against the REAL core binary; `cpp`/`go` run a compiled smoke (toolchain
-required); `swift` is compile-verified (`swift build`); the Kotlin facade is
-compile-checked when `kotlinc` is present (see `scripts/README.md`).
+Verification level per binding: every wrapper above now runs against the REAL
+core binary — the per-language smokes plus the cross-language E2E samples in
+[`../test/e2e/samples/`](../test/e2e/samples/) (`sampleWinRustTest`,
+`sampleWinPythonTest`, `sampleWinNodeTest`, `sampleWinDartTest`,
+`sampleWinJavaTest`, `sampleWinCppTest`, `sampleWinGoTest`,
+`sampleWinKotlinTest`, `sampleWinSwiftTest`). The measured per-platform matrix
+is [`../test/e2e/baseline.md`](../test/e2e/baseline.md).
