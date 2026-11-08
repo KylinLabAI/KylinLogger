@@ -338,13 +338,15 @@ contract to prove is *per thread*, not per handle: two threads must hold two
 different trace ids **at the same time** without contaminating each other, and a
 line emitted after the pop must carry no trace at all.
 
-Construction (identical in all nine bindings):
+Construction (identical in eight of the nine bindings; Dart's language limit is
+recorded below):
 
 1. Two workers enter distinct trace ids (`1111…` / `2222…`) and log `inside` with
    distinct components (`trc3-a`, `trc3-b`).
 2. A two-party barrier sits between *enter* and *log*, and a second barrier
    between *log* and *pop*, so both threads are provably inside their own trace
-   simultaneously and neither pops before both have logged.
+   simultaneously and neither pops before both have logged. Node uses the same
+   two-phase `Atomics` barrier over a `SharedArrayBuffer`.
 3. After the pop each thread logs `outside`.
 
 Assertions: exactly 4 lines; per component, the `inside` line carries its own
@@ -364,6 +366,14 @@ Per-language binding, because not every runtime shares one handle across threads
 | `rust`, `cpp`, `go`, `java`, `kotlin`, `swift`, `python` | one handle / one `Logger`, threads (Rust scoped threads, C++ `std::thread`, Go `WaitGroup` + `WithTrace` which pins with `LockOSThread`, Java/Kotlin `Thread`, Swift `Thread` + `DispatchGroup`) | one shared dir |
 | `node` | one `Worker` per trace (`worker_threads`), `SharedArrayBuffer` + `Atomics` barrier; a native handle cannot be shared across V8 isolates | one dir per worker, same process, same `.so` |
 | `dart` | one `Isolate` per trace, `ReceivePort` `ready`/`go` handshake; a `Logger` object cannot cross isolates | one dir per isolate, same process, same `.so` |
+
+Dart is the narrow cell: isolates share no memory (no `SharedArrayBuffer`
+equivalent) and `withTrace` is synchronous, so it cannot hold a trace open across
+an asynchronous rendezvous. Both peers are made `ready` before either receives
+`go`, and each then spins ~150 ms **inside** its trace before logging, so both
+trace windows are open when the `inside` lines are emitted. That is
+handshake-plus-overlap rather than a hard barrier; the limitation is Dart's, not
+the core's, and it is recorded here instead of claimed as equivalent.
 
 Measured after adding the case (the catalog moved from 22 to 23 cases per
 sample, which is why every total below exceeds the 22-case numbers recorded
@@ -386,6 +396,11 @@ Per-language detail observed (`isolated=true` in every passing row):
 cpp/dart/go/java/kotlin/node/python/rust  threads=2 lines=4 isolated=true      (dart: isolate=2)
 node                                      threads=2 worker=2 isolated=true
 ```
+
+After the Dart overlap fix the Dart row was re-run on all three platforms
+(`XL-TRC-03` only): `win-x64` PASS, `android-x64` PASS, `linux-x64` PASS, each
+reporting `threads=2 isolate=2 isolated=true`. The grid totals above are
+unchanged because only that one row's internals changed.
 
 Reproduction pitfalls found while measuring (not code changes):
 

@@ -131,7 +131,16 @@ void _traceIsolate(Map<String, Object?> args) {
     final component = args['component'] as String;
     try {
       final logger = init(service: service, level: 'info', dest: 'file', logDir: dir);
-      logger.withTrace(trace, null, () => logger.info(component, 'inside'));
+      logger.withTrace(trace, null, () {
+        // Dart isolates share no memory and `withTrace` is synchronous, so the
+        // two peers cannot rendezvous while a trace is open. Both get 'go'
+        // before either starts; spinning inside the trace makes the two trace
+        // windows overlap by the time either logs, which is what the case
+        // needs to detect a non-thread-local carrier.
+        final spin = Stopwatch()..start();
+        while (spin.elapsedMilliseconds < 150) {}
+        logger.info(component, 'inside');
+      });
       logger.info(component, 'outside');
       logger.flush();
       logger.close();
