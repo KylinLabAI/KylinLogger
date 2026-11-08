@@ -402,6 +402,61 @@ def merge_results(raw: list[dict]) -> dict[tuple[str, str], dict]:
     return merged
 
 
+def compare_reports(paths: list[str], catalog: dict) -> int:
+    """Cross-platform parity: one language must produce ONE digest per case.
+
+    `main()` compares languages inside a single platform. This mode compares the
+    reports of every platform row, so an OS-specific difference in envelope,
+    level gate or redaction output fails the CI gate too.
+    """
+    reports: dict[str, dict[tuple[str, str], dict]] = {}
+    for path in paths:
+        rows = json.loads(Path(path).read_text(encoding="utf-8"))
+        for row in rows:
+            reports.setdefault(row["platform"], {})[(row["lang"], row["case"])] = row
+
+    parity_ids = [c["id"] for c in catalog["cases"] if c.get("parity")]
+    failures: list[str] = []
+    lines: list[str] = []
+    compared = 0
+    print(f"platforms: {', '.join(sorted(reports))}")
+    for case in parity_ids:
+        # lang -> {platform: digest} for the runs that actually produced a digest.
+        per_lang: dict[str, dict[str, str]] = {}
+        for platform_name, rows in reports.items():
+            for (lang, cid), row in rows.items():
+                if cid != case or row["status"] != "PASS" or not row.get("digest"):
+                    continue
+                per_lang.setdefault(lang, {})[platform_name] = row["digest"]
+        mismatched: list[str] = []
+        for lang, digests in sorted(per_lang.items()):
+            if len(digests) < 2:
+                continue
+            compared += 1
+            if len(set(digests.values())) > 1:
+                mismatched.append(f"{lang} ({', '.join(sorted(digests))})")
+        if mismatched:
+            lines.append(f"  {case:<10} FAIL  digest divergence: {'; '.join(mismatched)}")
+            failures.append(f"{case}: digest divergence across platforms for {', '.join(mismatched)}")
+        else:
+            shared = sorted(lang for lang, digests in per_lang.items() if len(digests) > 1)
+            lines.append(f"  {case:<10} PASS  {', '.join(shared) if shared else 'no language on two platforms'}")
+    print("\n== cross-platform parity ==")
+    print("\n".join(lines))
+    print(f"\nsummary: {len(reports)} platform(s), {compared} language comparison(s), "
+          f"{len(failures)} FAIL")
+    if failures:
+        print("\nFAILURES:")
+        for failure in failures:
+            print(f"  - {failure}")
+        return 1
+    if compared == 0:
+        # A parity gate that compared nothing is a broken gate, not a pass.
+        print("no language ran a parity case on two platforms", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="KylinLogger cross-language E2E runner")
     parser.add_argument("samples", nargs="*", help="sample names (default: every sample for this host)")
@@ -410,11 +465,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--case", action="append", default=[], help="restrict to a case id (repeatable)")
     parser.add_argument("--artifact-dir", default=None, help="core package/lib dir")
     parser.add_argument("--report", default=None, help="write collected results as JSON")
+    parser.add_argument("--parity", nargs="+", metavar="REPORT",
+                        help="compare parity digests across the given report files and exit")
     parser.add_argument("--keep", action="store_true", help="keep temp build trees")
     args = parser.parse_args(argv[1:])
 
-    platform_name = host_platform()
     catalog = load_catalog()
+    if args.parity:
+        return compare_reports(args.parity, catalog)
+
+    platform_name = host_platform()
     samples = discover_samples(platform_name)
     if args.samples:
         wanted = set(args.samples)
@@ -452,6 +512,13 @@ def main(argv: list[str]) -> int:
     artifact_env, artifact_note = resolve_artifact(args.artifact_dir, platform_name)
     print(f"platform: {platform_name}")
     print(f"artifact: {artifact_note}")
+    # A sample that declares `core: "self"` builds its own core; every other sample
+    # needs the artifact resolved above. Without one the whole row SKIPs and the
+    # process would exit 0 having tested nothing, so refuse to report that as a pass.
+    if not artifact_env and any(str(m.get("core", "")).lower() != "self" for _, m in samples):
+        print(f"error: no core artifact for {platform_name} ({artifact_note}); the row would "
+              "test nothing", file=sys.stderr)
+        return 2
 
     only_cases = set(args.case) if args.case else None
     all_raw: list[dict] = []

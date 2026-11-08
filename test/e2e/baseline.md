@@ -330,3 +330,42 @@ Reproduction notes:
   written through `debugPrintSynchronously` because the queued variant loses
   them to the process exit.
 
+## Cross-platform parity gate (R-14)
+
+`test/e2e/lib/runner.py --parity <report...>` compares the per-language digest of
+every catalog case marked `parity` (`XL-ENV-01`, `XL-LVL-01`, `XL-RED-01`) across
+platform reports: one language must produce **one** digest. A language present on
+fewer than two platforms is not comparable and is reported as such; a run that
+compares nothing exits non-zero, so the gate can never pass vacuously.
+
+CI wiring — one entry in both systems, never per-language commands:
+
+| System | Row work | Gate |
+|---|---|---|
+| GitHub Actions (`ci.yml`) | `e2e-core` matrix writes `--report`, uploads `e2e-report-<platform>` | `e2e-parity` job downloads every report and runs `test/e2e/run-core.sh --parity` |
+| Woodpecker | `ci-macos.yaml` / `ci-windows.yaml` run `test/e2e/run-core.sh` / `test/e2e/run-core.cmd --report` after packaging and push the report to the bridge | `ci-hub.yaml` fails when either builder's report is missing, then runs `--parity` before `publish` |
+
+`test/e2e/run-core.cmd` is the cmd twin of `run-core.sh` (the Windows agent's
+step shell is cmd); both call the same comparator.
+
+Measured locally with three real reports (`win-x64`, `linux-x64`, `android-x64`):
+
+```text
+platforms: android-x64, linux-x64, win-x64
+== cross-platform parity ==
+  XL-ENV-01  PASS  no language on two platforms
+  XL-LVL-01  PASS  cpp, dart, go, java, kotlin, node, python, rust
+  XL-RED-01  PASS  no language on two platforms
+summary: 3 platform(s), 8 language comparison(s), 0 FAIL
+```
+
+The two mask cases are not comparable on these hosts (no KylinMask package anywhere
+here — see the residue list), so only `XL-LVL-01` carries the comparison. A
+tampered copy of the Android report (digest prefixed with `00`) made the gate exit
+1, so failure is reachable.
+
+The runner also refuses a vacuous row: on a clean checkout with no resolved core
+artifact it now exits 2 with `error: no core artifact ... the row would test
+nothing` instead of printing 198 SKIPs and exiting 0. A row with the release
+package in `assets/` (the CI layout) or in `build/dist/` runs normally.
+
