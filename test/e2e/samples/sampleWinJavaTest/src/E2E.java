@@ -7,10 +7,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -22,6 +25,8 @@ import java.util.stream.Stream;
 public final class E2E {
     private static final String SERVICE = "conformance-svc";
     private static final String TRACE_ID = "0123456789abcdef0123456789abcdef";
+    private static final String TRACE_A = "11111111111111111111111111111111";
+    private static final String TRACE_B = "22222222222222222222222222222222";
     private static final String CHILD_SPAN = "bbbbbbbbbbbbbbbb";
     private static final List<String> FIELDS = List.of(
         "timestamp", "level", "service", "trace_id", "span_id", "device_id", "logger", "message", "fields");
@@ -174,6 +179,31 @@ public final class E2E {
                 && lines.get(0).contains("\"span_id\":null") && lines.get(2).contains("\"span_id\":null")
                 && lines.stream().allMatch(line -> line.contains("\"trace_id\":\"" + TRACE_ID + "\""));
             return new Result(ok ? "PASS" : "FAIL", "nested span keeps parent trace", null);
+        });
+
+        run("XL-TRC-03", () -> {
+            Path dir = newDir("trc03");
+            KylinLogger logger = KylinLogger.init(options("level", "info", "dest", "file", "log_dir", dir.toString()));
+            CyclicBarrier gate = new CyclicBarrier(2);
+            List<String> errors = Collections.synchronizedList(new ArrayList<>());
+            Thread a = new Thread(() -> traceThread(logger, gate, TRACE_A, "trc3-a", errors));
+            Thread b = new Thread(() -> traceThread(logger, gate, TRACE_B, "trc3-b", errors));
+            a.start();
+            b.start();
+            try {
+                a.join(15000);
+                b.join(15000);
+            } catch (InterruptedException exc) {
+                Thread.currentThread().interrupt();
+            }
+            logger.flush();
+            logger.close();
+            List<String> lines = readLines(dir);
+            boolean ok = lines.size() == 4 && errors.isEmpty()
+                && verifyTraceGroup(lines, "trc3-a", TRACE_A, TRACE_B)
+                && verifyTraceGroup(lines, "trc3-b", TRACE_B, TRACE_A);
+            return new Result(ok ? "PASS" : "FAIL",
+                "threads=2 lines=" + lines.size() + " isolated=" + ok, null);
         });
 
         run("XL-DEV-01", () -> {
@@ -375,6 +405,44 @@ public final class E2E {
             return new Result("PASS", "child then parent destroyed; destroy(NULL) not exposed", null);
         });
 
+    }
+
+    /** One worker of the XL-TRC-03 pair: trace A on one thread, trace B on the other. */
+    private static void traceThread(KylinLogger logger, CyclicBarrier gate, String trace, String component,
+                                    List<String> errors) {
+        try {
+            logger.withTrace(trace, null, () -> {
+                awaitGate(gate);        // both threads are inside their trace
+                logger.info(component, "inside");
+                awaitGate(gate);        // both logged before either pops
+                return null;
+            });
+            logger.info(component, "outside");
+        } catch (Throwable exc) {
+            errors.add(String.valueOf(exc));
+        }
+    }
+
+    private static void awaitGate(CyclicBarrier gate) {
+        try {
+            gate.await(10, TimeUnit.SECONDS);
+        } catch (Exception exc) {
+            throw new IllegalStateException(exc);
+        }
+    }
+
+    private static boolean verifyTraceGroup(List<String> lines, String component, String trace, String other) {
+        List<String> group = lines.stream()
+            .filter(line -> line.contains("\"logger\":\"" + component + "\"")).toList();
+        if (group.size() != 2) return false;
+        String inside = group.get(0);
+        String outside = group.get(1);
+        boolean ok = inside.contains("\"trace_id\":\"" + trace + "\"") && inside.contains("\"span_id\":null")
+            && outside.contains("\"trace_id\":null") && outside.contains("\"span_id\":null");
+        for (String line : group) {
+            if (line.contains("\"trace_id\":\"" + other + "\"")) return false;
+        }
+        return ok;
     }
 
     @FunctionalInterface

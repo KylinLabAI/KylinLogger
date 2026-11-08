@@ -1,12 +1,16 @@
 // sampleWinDartTest — E2E sample for the Dart wrapper (plan §3.3).
 // Asserts on output only; behavior lives in the single Rust core.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:kylinlogger/kylinlogger.dart';
 
 const service = 'conformance-svc';
 const traceId = '0123456789abcdef0123456789abcdef';
+const traceA = '11111111111111111111111111111111';
+const traceB = '22222222222222222222222222222222';
 const childSpan = 'bbbbbbbbbbbbbbbb';
 const envelopeFields = [
   'timestamp', 'level', 'service', 'trace_id', 'span_id', 'device_id', 'logger', 'message', 'fields'
@@ -102,19 +106,76 @@ String? envelopeError(Map<String, dynamic> line) {
   return null;
 }
 
-List<Object?> runCase(String caseId, List<Object?> Function() body) {
+Future<List<Object?>> runCase(String caseId, FutureOr<List<Object?>> Function() body) async {
   try {
-    return body();
+    return await body();
   } catch (exc) {
     return ['FAIL', '${exc.runtimeType}: $exc'];
   }
 }
 
-void main(List<String> args) {
+/// One isolate thread of the XL-TRC-03 cross-thread isolation case.
+///
+/// Dart isolates cannot share a Logger object, so each isolate owns a logger
+/// writing to its own directory. Both isolates run in the same process against
+/// the same core library, so a non-thread-local trace carrier would leak the
+/// peer's trace_id into this isolate's lines.
+void _traceIsolate(Map<String, Object?> args) {
+  final send = args['send'] as SendPort;
+  final control = ReceivePort();
+  control.listen((message) {
+    if (message != 'go') return;
+    control.close();
+    final dir = args['dir'] as String;
+    final trace = args['trace'] as String;
+    final component = args['component'] as String;
+    try {
+      final logger = init(service: service, level: 'info', dest: 'file', logDir: dir);
+      logger.withTrace(trace, null, () => logger.info(component, 'inside'));
+      logger.info(component, 'outside');
+      logger.flush();
+      logger.close();
+      send.send(<Object?>['done']);
+    } catch (exc) {
+      send.send(<Object?>['error', '$exc']);
+    }
+  });
+  send.send(<Object?>['ready', control.sendPort]);
+}
+
+class _TracePeer {
+  _TracePeer(this.port, this.control, this.done);
+
+  final ReceivePort port;
+  final SendPort control;
+  final Completer<void> done;
+}
+
+Future<_TracePeer> _startTracePeer(String dir, String trace, String component) async {
+  final port = ReceivePort();
+  final ready = Completer<SendPort>();
+  final done = Completer<void>();
+  port.listen((message) {
+    final list = message as List<Object?>;
+    if (list[0] == 'ready') {
+      if (!ready.isCompleted) ready.complete(list[1] as SendPort);
+    } else if (list[0] == 'done') {
+      if (!done.isCompleted) done.complete();
+    } else if (list[0] == 'error') {
+      if (!done.isCompleted) done.completeError(StateError('${list[1]}'));
+    }
+  });
+  await Isolate.spawn(_traceIsolate, <String, Object?>{
+    'send': port.sendPort, 'dir': dir, 'trace': trace, 'component': component,
+  });
+  return _TracePeer(port, await ready.future, done);
+}
+
+Future<void> main(List<String> args) async {
   final index = args.indexOf('--cases');
   final requested = index >= 0 ? args[index + 1].split(',').toSet() : null;
 
-  final cases = <String, List<Object?> Function()>{
+  final cases = <String, FutureOr<List<Object?>> Function()>{
     'XL-CORE-01': () {
       final version = coreVersion();
       final header = propagationHeader();
@@ -237,6 +298,29 @@ void main(List<String> args) {
       final ok = inner['span_id'] == childSpan && before['span_id'] == null && after['span_id'] == null
           && [before, inner, after].every((line) => line['trace_id'] == traceId);
       return [ok ? 'PASS' : 'FAIL', 'nested span keeps parent trace'];
+    },
+    'XL-TRC-03': () async {
+      final dirA = newDir('trc03-a');
+      final dirB = newDir('trc03-b');
+      final a = await _startTracePeer(dirA, traceA, 'trc3-a');
+      final b = await _startTracePeer(dirB, traceB, 'trc3-b');
+      a.control.send('go');
+      b.control.send('go');
+      await Future.wait(<Future<void>>[a.done.future, b.done.future])
+          .timeout(const Duration(seconds: 20));
+      a.port.close();
+      b.port.close();
+      bool verify(String dir, String trace, String other) {
+        final lines = readLines(dir);
+        if (lines.length != 2) return false;
+        final inside = lines[0];
+        final outside = lines[1];
+        return inside['trace_id'] == trace && inside['span_id'] == null
+            && outside['trace_id'] == null && outside['span_id'] == null
+            && lines.every((line) => line['trace_id'] != other);
+      }
+      final ok = verify(dirA, traceA, traceB) && verify(dirB, traceB, traceA);
+      return [ok ? 'PASS' : 'FAIL', 'threads=2 isolate=2 isolated=$ok'];
     },
     'XL-DEV-01': () {
       final dir = newDir('dev01');
@@ -431,7 +515,7 @@ void main(List<String> args) {
       emit(entry.key, 'SKIP', 'runs in its dedicated pass');
       continue;
     }
-    final result = runCase(entry.key, entry.value);
+    final result = await runCase(entry.key, entry.value);
     emit(entry.key, '${result[0]}', '${result[1]}', result.length > 2 ? result[2] : null);
   }
 }

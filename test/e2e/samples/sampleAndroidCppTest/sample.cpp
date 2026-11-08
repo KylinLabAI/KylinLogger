@@ -7,13 +7,16 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -23,7 +26,30 @@ namespace {
 
 const char *SERVICE = "conformance-svc";
 const char *TRACE_ID = "0123456789abcdef0123456789abcdef";
+const char *TRACE_A = "11111111111111111111111111111111";
+const char *TRACE_B = "22222222222222222222222222222222";
 const char *CHILD_SPAN = "bbbbbbbbbbbbbbbb";
+
+// Two-party reusable barrier: both threads leave only after both arrive.
+struct Barrier2 {
+    void wait() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        const unsigned generation = generation_;
+        if (++count_ == 2) {
+            count_ = 0;
+            ++generation_;
+            cond_.notify_all();
+        } else {
+            cond_.wait(lock, [&] { return generation_ != generation; });
+        }
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cond_;
+    unsigned count_ = 0;
+    unsigned generation_ = 0;
+};
 
 const std::vector<std::string> FIELDS = {
     "timestamp", "level", "service", "trace_id", "span_id",
@@ -612,6 +638,65 @@ Outcome trc_02() {
     return {ok ? "PASS" : "FAIL", "nested span keeps parent trace", nullptr};
 }
 
+Outcome trc_03() {
+    const fs::path dir = new_dir("trc03");
+    std::vector<std::string> errors;
+    std::mutex errors_mutex;
+    {
+        Logger logger = Logger::init(SERVICE, "info", "file", dir.string());
+        Barrier2 barrier;
+        auto worker = [&](const char *trace, const char *component) {
+            try {
+                {
+                    Logger::TraceScope scope(trace);
+                    barrier.wait();                       // both threads are inside a trace
+                    logger.info(component, "inside");
+                    barrier.wait();                       // both logged before either pops
+                }
+                logger.info(component, "outside");
+            } catch (const std::exception &exc) {
+                std::lock_guard<std::mutex> lock(errors_mutex);
+                errors.push_back(exc.what());
+            }
+        };
+        std::thread a(worker, TRACE_A, "trc3-a");
+        std::thread b(worker, TRACE_B, "trc3-b");
+        a.join();
+        b.join();
+        logger.flush();
+    }
+    const std::vector<J> lines = read_lines(dir);
+    auto trace_is = [](const J &line, const char *want) {
+        const J *trace = line.get("trace_id");
+        if (!trace) return false;
+        if (want == nullptr) return trace->is_null();
+        return trace->t == J::STR && trace->s == want;
+    };
+    auto span_is = [](const J &line, const char *want) {
+        const J *span = line.get("span_id");
+        if (!span) return false;
+        if (want == nullptr) return span->is_null();
+        return span->t == J::STR && span->s == want;
+    };
+    auto verify = [&](const char *component, const char *trace, const char *other) {
+        std::vector<J> group;
+        for (const J &line : lines) {
+            const J *name = line.get("logger");
+            if (name && name->t == J::STR && name->s == component) group.push_back(line);
+        }
+        if (group.size() != 2) return false;
+        if (!trace_is(group[0], trace) || !span_is(group[0], nullptr)) return false;
+        if (!trace_is(group[1], nullptr) || !span_is(group[1], nullptr)) return false;
+        for (const J &line : group) if (trace_is(line, other)) return false;
+        return true;
+    };
+    const bool ok = lines.size() == 4 && errors.empty()
+        && verify("trc3-a", TRACE_A, TRACE_B) && verify("trc3-b", TRACE_B, TRACE_A);
+    return {ok ? "PASS" : "FAIL",
+            "threads=2 lines=" + std::to_string(lines.size()) + " isolated=" + (ok ? "true" : "false"),
+            nullptr};
+}
+
 Outcome dev_01() {
     const fs::path dir = new_dir("dev01");
     {
@@ -898,7 +983,8 @@ const std::vector<CaseEntry> &cases() {
     static const std::vector<CaseEntry> table = {
         {"XL-CORE-01", core_01}, {"XL-ENV-01", env_01},   {"XL-ENV-02", env_02},
         {"XL-LVL-01", lvl_01},   {"XL-LVL-02", lvl_02},   {"XL-LVL-03", lvl_03},
-        {"XL-TRC-01", trc_01},   {"XL-TRC-02", trc_02},   {"XL-DEV-01", dev_01},
+        {"XL-TRC-01", trc_01},   {"XL-TRC-02", trc_02},   {"XL-TRC-03", trc_03},
+        {"XL-DEV-01", dev_01},
         {"XL-DEV-02", dev_02},   {"XL-RED-01", red_01},   {"XL-RED-02", red_02},
         {"XL-RED-03", red_03},   {"XL-QUE-01", que_01},   {"XL-QUE-02", que_02},
         {"XL-ROT-01", rot_01},   {"XL-ROT-02", rot_02},   {"XL-TST-01", tst_01},

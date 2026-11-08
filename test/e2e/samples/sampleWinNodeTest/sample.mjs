@@ -6,10 +6,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { init, coreVersion, propagationHeader } from '../../../../wrappers/ts/src/index.mjs';
 
 const SERVICE = 'conformance-svc';
 const TRACE_ID = '0123456789abcdef0123456789abcdef';
+const TRACE_A = '11111111111111111111111111111111';
+const TRACE_B = '22222222222222222222222222222222';
 const CHILD_SPAN = 'bbbbbbbbbbbbbbbb';
 const FIELDS = ['timestamp', 'level', 'service', 'trace_id', 'span_id', 'device_id', 'logger', 'message', 'fields'];
 const LEVELS = ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'];
@@ -199,6 +202,34 @@ const CASES = {
     return [ok ? 'PASS' : 'FAIL', 'nested span keeps parent trace', undefined];
   },
 
+  'XL-TRC-03': async () => {
+    const dirA = newDir('trc03-a');
+    const dirB = newDir('trc03-b');
+    const barrier = new SharedArrayBuffer(16);
+    const spawn = (dir, traceId, component) => new Worker(
+      new URL('./trace-worker.mjs', import.meta.url),
+      { workerData: { dir, traceId, component, barrier } },
+    );
+    const workers = [spawn(dirA, TRACE_A, 'trc3-a'), spawn(dirB, TRACE_B, 'trc3-b')];
+    await Promise.all(workers.map((worker) => new Promise((resolve, reject) => {
+      worker.on('error', reject);
+      worker.on('exit', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`worker exit ${code}`));
+      });
+    })));
+    const verify = (dir, trace, other) => {
+      const lines = readLines(dir);
+      if (lines.length !== 2) return false;
+      const [inside, outside] = lines;
+      return inside.trace_id === trace && inside.span_id === null
+        && outside.trace_id === null && outside.span_id === null
+        && lines.every((line) => line.trace_id !== other);
+    };
+    const ok = verify(dirA, TRACE_A, TRACE_B) && verify(dirB, TRACE_B, TRACE_A);
+    return [ok ? 'PASS' : 'FAIL', `threads=2 worker=2 isolated=${ok}`, undefined];
+  },
+
   'XL-DEV-01': () => {
     const dir = newDir('dev01');
     const logger = init({ service: SERVICE, dest: 'file', logDir: dir });
@@ -369,14 +400,14 @@ const CASES = {
   },
 };
 
-function main() {
+async function main() {
   const index = process.argv.indexOf('--cases');
   const requested = index >= 0 ? new Set(process.argv[index + 1].split(',')) : null;
   for (const [caseId, fn] of Object.entries(CASES)) {
     if (requested && !requested.has(caseId)) continue;
     if (!requested && SPECIAL.has(caseId)) { emit(caseId, 'SKIP', 'runs in its dedicated pass'); continue; }
     try {
-      const [status, detail, evidence] = fn();
+      const [status, detail, evidence] = await fn();
       emit(caseId, status, detail, evidence);
     } catch (exc) {
       emit(caseId, 'FAIL', `${exc.name || 'Error'}: ${exc.message || exc}`);

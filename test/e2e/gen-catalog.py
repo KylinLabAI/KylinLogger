@@ -49,6 +49,7 @@ CASE_MAP = {
     "XL-LVL-03": ("E2E-LVL-3", "level-gate", False),
     "XL-TRC-01": ("E2E-TRC-1", "trace-context", False),
     "XL-TRC-02": ("E2E-TRC-3", "trace-context", False),
+    "XL-TRC-03": (None, "trace-context", False),
     "XL-DEV-01": ("E2E-DEV-1", "device-id", False),
     "XL-DEV-02": ("E2E-DEV-2", "device-id", False),
     "XL-RED-01": ("E2E-RED-1", "redaction", True),

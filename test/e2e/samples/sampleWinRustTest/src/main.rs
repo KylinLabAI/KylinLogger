@@ -3,6 +3,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Barrier, Mutex};
 use std::time::Instant;
 
 use kylinlogger::{core_version, init, propagation_header, InitOptions};
@@ -10,6 +11,8 @@ use serde_json::{json, Value};
 
 const SERVICE: &str = "conformance-svc";
 const TRACE_ID: &str = "0123456789abcdef0123456789abcdef";
+const TRACE_A: &str = "11111111111111111111111111111111";
+const TRACE_B: &str = "22222222222222222222222222222222";
 const CHILD_SPAN: &str = "bbbbbbbbbbbbbbbb";
 const FIELDS: [&str; 9] = [
     "timestamp", "level", "service", "trace_id", "span_id", "device_id", "logger", "message", "fields",
@@ -286,6 +289,58 @@ fn case_trc_02() -> Case {
     Ok((if ok { "PASS" } else { "FAIL" }.into(), "nested span keeps parent trace".into(), None))
 }
 
+fn case_trc_03() -> Case {
+    let dir = new_dir("trc03")?;
+    let logger = logger(&dir, Some("info"))?;
+    let barrier = Barrier::new(2);
+    let failures = Mutex::new(Vec::<String>::new());
+    // Scoped threads share one handle: the core carrier must stay thread-local
+    // even while both threads hold a trace at the same time.
+    std::thread::scope(|scope| {
+        for (trace, component) in [(TRACE_A, "trc3-a"), (TRACE_B, "trc3-b")] {
+            let barrier = &barrier;
+            let failures = &failures;
+            let logger = &logger;
+            scope.spawn(move || {
+                let outcome = logger
+                    .with_trace(trace, None, || -> Result<(), String> {
+                        barrier.wait();                     // both threads are inside a trace
+                        logger.info(component, "inside", None).map_err(|e| e.to_string())?;
+                        barrier.wait();                     // both logged before either pops
+                        Ok(())
+                    })
+                    .map_err(|e| e.to_string())
+                    .and_then(|inner| inner)
+                    .and_then(|()| logger.info(component, "outside", None).map_err(|e| e.to_string()));
+                if let Err(err) = outcome {
+                    failures.lock().unwrap().push(err);
+                }
+            });
+        }
+    });
+    logger.flush().map_err(|e| e.to_string())?;
+    drop(logger);
+    let lines = read_lines(&dir);
+    let mut ok = lines.len() == 4 && failures.lock().unwrap().is_empty();
+    for (component, trace, other) in [("trc3-a", TRACE_A, TRACE_B), ("trc3-b", TRACE_B, TRACE_A)] {
+        let group: Vec<&Value> = lines
+            .iter()
+            .filter(|line| field(line, "logger").as_str() == Some(component))
+            .collect();
+        ok = ok && group.len() == 2;
+        if let [inside, outside] = group.as_slice() {
+            ok = ok
+                && field(inside, "trace_id").as_str() == Some(trace)
+                && field(inside, "span_id").is_null()
+                && field(outside, "trace_id").is_null()
+                && field(outside, "span_id").is_null()
+                && group.iter().all(|line| field(line, "trace_id").as_str() != Some(other));
+        }
+    }
+    Ok((if ok { "PASS" } else { "FAIL" }.into(),
+        format!("threads=2 lines={} isolated={}", lines.len(), ok), None))
+}
+
 fn case_dev_01() -> Case {
     let dir = new_dir("dev01")?;
     let logger = logger(&dir, None)?;
@@ -529,6 +584,7 @@ fn main() {
         ("XL-LVL-03", case_lvl_03),
         ("XL-TRC-01", case_trc_01),
         ("XL-TRC-02", case_trc_02),
+        ("XL-TRC-03", case_trc_03),
         ("XL-DEV-01", case_dev_01),
         ("XL-DEV-02", case_dev_02),
         ("XL-RED-01", case_red_01),

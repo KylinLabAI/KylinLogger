@@ -85,6 +85,15 @@
       "expected_digest": null
     },
     {
+      "id": "XL-TRC-03",
+      "fixture": null,
+      "category": "trace-context",
+      "severity": "full",
+      "parity": false,
+      "evidence_required": false,
+      "expected_digest": null
+    },
+    {
       "id": "XL-DEV-01",
       "fixture": "E2E-DEV-1",
       "category": "device-id",

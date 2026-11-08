@@ -13,6 +13,7 @@ import shutil
 import socket
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -24,6 +25,8 @@ import kylinlogger as kl  # noqa: E402
 
 SERVICE = "conformance-svc"
 TRACE_ID = "0123456789abcdef0123456789abcdef"
+TRACE_A = "1" * 32
+TRACE_B = "2" * 32
 CHILD_SPAN = "bbbbbbbbbbbbbbbb"
 FIELDS = ["timestamp", "level", "service", "trace_id", "span_id", "device_id", "logger", "message", "fields"]
 LEVELS = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
@@ -232,6 +235,44 @@ def case_trc_02() -> tuple[str, str, object]:
     return ("PASS" if ok else "FAIL", "nested span keeps parent trace", None)
 
 
+def case_trc_03() -> tuple[str, str, object]:
+    directory = new_dir("trc03")
+    logger = kl.init(service=SERVICE, level="info", dest="file", log_dir=str(directory))
+    gate = threading.Barrier(2)
+    errors: list[str] = []
+
+    def worker(trace: str, component: str) -> None:
+        try:
+            with logger.with_trace(trace, None):
+                gate.wait(timeout=10)          # both threads are inside their trace
+                logger.info(component, "inside")
+                gate.wait(timeout=10)          # both logged before either pops
+            logger.info(component, "outside")
+        except Exception as exc:  # any wrapper/core failure is a case failure, not a pass
+            errors.append(str(exc))
+
+    threads = [threading.Thread(target=worker, args=(TRACE_A, "trc3-a")),
+               threading.Thread(target=worker, args=(TRACE_B, "trc3-b"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    logger.flush()
+    logger.close()
+    lines = read_lines(directory)
+    ok = not errors and len(lines) == 4
+    for component, trace, other in (("trc3-a", TRACE_A, TRACE_B), ("trc3-b", TRACE_B, TRACE_A)):
+        group = [line for line in lines if line.get("logger") == component]
+        ok = ok and len(group) == 2
+        if len(group) == 2:
+            inside, outside = group
+            ok = (ok and inside.get("trace_id") == trace and inside.get("span_id") is None
+                  and outside.get("trace_id") is None and outside.get("span_id") is None
+                  and all(line.get("trace_id") != other for line in group))
+    detail = f"threads=2 lines={len(lines)} isolated={ok}" + (f" errors={errors}" if errors else "")
+    return ("PASS" if ok else "FAIL", detail, None)
+
+
 def case_dev_01() -> tuple[str, str, object]:
     directory = new_dir("dev01")
     logger = kl.init(service=SERVICE, dest="file", log_dir=str(directory))
@@ -433,6 +474,7 @@ CASES = {
     "XL-LVL-03": case_lvl_03,
     "XL-TRC-01": case_trc_01,
     "XL-TRC-02": case_trc_02,
+    "XL-TRC-03": case_trc_03,
     "XL-DEV-01": case_dev_01,
     "XL-DEV-02": case_dev_02,
     "XL-RED-01": case_red_01,

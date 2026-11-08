@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	kylinlogger "gitee.com/KylinLab/KylinLogger/wrappers/go"
@@ -22,6 +23,8 @@ import (
 const (
 	service   = "conformance-svc"
 	traceID   = "0123456789abcdef0123456789abcdef"
+	traceA    = "11111111111111111111111111111111"
+	traceB    = "22222222222222222222222222222222"
 	childSpan = "bbbbbbbbbbbbbbbb"
 )
 
@@ -370,6 +373,88 @@ func trc02() outcome {
 	return outcome{map[bool]string{true: "PASS", false: "FAIL"}[ok], "nested span keeps parent trace", nil}
 }
 
+func trc03() outcome {
+	dir := newDir("trc03")
+	logger, err := initLogger("info", dir)
+	if err != nil {
+		return outcome{"FAIL", err.Error(), nil}
+	}
+	// Two goroutines on distinct OS threads, both inside a trace at once:
+	// the core carrier must never leak one thread's trace into the other.
+	var first, second sync.WaitGroup
+	first.Add(2)
+	second.Add(2)
+	var threads sync.WaitGroup
+	threads.Add(2)
+	errors := make(chan string, 2)
+	worker := func(trace, component string) {
+		defer threads.Done()
+		// WithTrace pins the goroutine to one OS thread for its duration.
+		err := logger.WithTrace(trace, "", func() error {
+			first.Done()
+			first.Wait()
+			if err := logger.Info(component, "inside", nil); err != nil {
+				return err
+			}
+			second.Done()
+			second.Wait()
+			return nil
+		})
+		if err == nil {
+			err = logger.Info(component, "outside", nil)
+		}
+		if err != nil {
+			errors <- err.Error()
+		}
+	}
+	go worker(traceA, "trc3-a")
+	go worker(traceB, "trc3-b")
+	threads.Wait()
+	close(errors)
+	var failures []string
+	for failure := range errors {
+		failures = append(failures, failure)
+	}
+	_ = logger.Flush()
+	logger.Close()
+	lines := readLines(dir)
+	group := func(component string) []map[string]any {
+		var out []map[string]any
+		for _, line := range lines {
+			if name, ok := line["logger"].(string); ok && name == component {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	traceIs := func(line map[string]any, want string) bool {
+		value, ok := line["trace_id"].(string)
+		return ok && value == want
+	}
+	verify := func(component, trace, other string) bool {
+		g := group(component)
+		if len(g) != 2 {
+			return false
+		}
+		if !traceIs(g[0], trace) || g[0]["span_id"] != nil {
+			return false
+		}
+		if g[1]["trace_id"] != nil || g[1]["span_id"] != nil {
+			return false
+		}
+		for _, line := range g {
+			if traceIs(line, other) {
+				return false
+			}
+		}
+		return true
+	}
+	ok := len(lines) == 4 && len(failures) == 0 &&
+		verify("trc3-a", traceA, traceB) && verify("trc3-b", traceB, traceA)
+	detail := fmt.Sprintf("threads=2 lines=%d isolated=%t", len(lines), ok)
+	return outcome{map[bool]string{true: "PASS", false: "FAIL"}[ok], detail, nil}
+}
+
 func dev01() outcome {
 	dir := newDir("dev01")
 	logger, err := initLogger("", dir)
@@ -685,7 +770,8 @@ func main() {
 	}{
 		{"XL-CORE-01", core01}, {"XL-ENV-01", env01}, {"XL-ENV-02", env02},
 		{"XL-LVL-01", lvl01}, {"XL-LVL-02", lvl02}, {"XL-LVL-03", lvl03},
-		{"XL-TRC-01", trc01}, {"XL-TRC-02", trc02}, {"XL-DEV-01", dev01},
+		{"XL-TRC-01", trc01}, {"XL-TRC-02", trc02}, {"XL-TRC-03", trc03},
+		{"XL-DEV-01", dev01},
 		{"XL-DEV-02", dev02}, {"XL-RED-01", red01}, {"XL-RED-02", red02},
 		{"XL-RED-03", red03}, {"XL-QUE-01", que01}, {"XL-QUE-02", que02},
 		{"XL-ROT-01", rot01}, {"XL-ROT-02", rot02}, {"XL-TST-01", tst01},
