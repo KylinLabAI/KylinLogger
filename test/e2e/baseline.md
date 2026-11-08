@@ -62,7 +62,8 @@ per-platform sample sets land in Phase 1); **BLOCKED** = prerequisite missing
 on that platform; **UM** = not measured (no sample yet, planned for the named
 phase); **ARTIFACT** = the core slice was built and its architecture verified, but
 no sample ran on that platform; **SKIP** = a sample manifest covers the host but
-its toolchain is absent there, so every case SKIPs with the missing tool named.
+its toolchain is absent there, so every case SKIPs with the missing tool named
+(the runner-synthesized cross-language case `XL-PAR-01` still reports PASS).
 
 | Language | win-x64 | win-arm64 | mac-x64 | mac-arm64 | linux-x64 | linux-arm64 | ios-arm64 | android-arm64 | ohos-arm64 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -268,8 +269,8 @@ Per language that is 17 PASS / 5 SKIP for dart, go, java, kotlin, node and
 python; 16 PASS / 6 SKIP for cpp and rust; `swift` SKIPs all 21 real cases with
 `missing toolchain: swiftc` (its only PASS is the synthesized `XL-PAR-01`).
 
-Two cells are narrower than the Windows row, recorded per case rather than
-folded into a PASS: `rust` and `cpp` SKIP `XL-DEV-02` with
+Beyond `swift`, two PASS cells are narrower than the Windows row, recorded per
+case rather than folded into a PASS: `rust` and `cpp` SKIP `XL-DEV-02` with
 `hostname unavailable on this host` — those two samples only implement the
 raw-hostname probe where the OS exposes it.
 
