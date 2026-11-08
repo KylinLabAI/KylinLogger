@@ -38,6 +38,7 @@ All five samples report the same per-case outcome. Per sample: 17 PASS, 5 SKIP,
 | XL-LVL-03 | PASS | `log("verbose", …)` maps to `DEBUG` (fixture `expect_maps_to`); the mapped line is observed after `set_level("debug")`, and a raw `verbose` level never appears |
 | XL-TRC-01 | PASS | trace push/pop balanced; matched by line order (timestamps may tie) |
 | XL-TRC-02 | PASS | nested span keeps the parent `trace_id`, child `span_id` on the inner line |
+| XL-TRC-03 | PASS | two threads/isolates hold distinct trace ids at the same time; every line keeps its own thread's trace and post-pop lines carry none (R-2) |
 | XL-DEV-01 | PASS | 16-hex `device_id`; evidence exposes the **raw** id, so repeat 0/1 must agree |
 | XL-DEV-02 | PASS | raw hostname absent from the persisted line |
 | XL-RED-01 | SKIP | KylinMask engine absent; fail-closed masks every field |
@@ -329,6 +330,87 @@ Reproduction notes:
   `MethodChannel` config is delivered before `sample.main`, and result lines are
   written through `debugPrintSynchronously` because the queued variant loses
   them to the process exit.
+
+## R-2 — cross-thread trace isolation (measured 2026-11-08)
+
+Case `XL-TRC-03`. The core stores trace context in `thread_local!`, so the
+contract to prove is *per thread*, not per handle: two threads must hold two
+different trace ids **at the same time** without contaminating each other, and a
+line emitted after the pop must carry no trace at all.
+
+Construction (identical in eight of the nine bindings; Dart's language limit is
+recorded below):
+
+1. Two workers enter distinct trace ids (`1111…` / `2222…`) and log `inside` with
+   distinct components (`trc3-a`, `trc3-b`).
+2. A two-party barrier sits between *enter* and *log*, and a second barrier
+   between *log* and *pop*, so both threads are provably inside their own trace
+   simultaneously and neither pops before both have logged. Node uses the same
+   two-phase `Atomics` barrier over a `SharedArrayBuffer`.
+3. After the pop each thread logs `outside`.
+
+Assertions: exactly 4 lines; per component, the `inside` line carries its own
+`trace_id` with `span_id: null`, the `outside` line carries `trace_id: null` and
+`span_id: null`, and no line in that component's group carries the other
+thread's trace id.
+
+Attribution is by the **`logger` component**, never the message: with no
+KylinMask package the sink is fail-closed and masks `message` and `fields`, while
+`logger`, `trace_id` and `span_id` survive. A message-based check would silently
+prove nothing on this host.
+
+Per-language binding, because not every runtime shares one handle across threads:
+
+| Samples | How the two workers are bound | Directories |
+|---|---|---|
+| `rust`, `cpp`, `go`, `java`, `kotlin`, `swift`, `python` | one handle / one `Logger`, threads (Rust scoped threads, C++ `std::thread`, Go `WaitGroup` + `WithTrace` which pins with `LockOSThread`, Java/Kotlin `Thread`, Swift `Thread` + `DispatchGroup`) | one shared dir |
+| `node` | one `Worker` per trace (`worker_threads`), `SharedArrayBuffer` + `Atomics` barrier; a native handle cannot be shared across V8 isolates | one dir per worker, same process, same `.so` |
+| `dart` | one `Isolate` per trace, `ReceivePort` `ready`/`go` handshake; a `Logger` object cannot cross isolates | one dir per isolate, same process, same `.so` |
+
+Dart is the narrow cell: isolates share no memory (no `SharedArrayBuffer`
+equivalent) and `withTrace` is synchronous, so it cannot hold a trace open across
+an asynchronous rendezvous. Both peers are made `ready` before either receives
+`go`, and each then spins ~150 ms **inside** its trace before logging, so both
+trace windows are open when the `inside` lines are emitted. That is
+handshake-plus-overlap rather than a hard barrier; the limitation is Dart's, not
+the core's, and it is recorded here instead of claimed as equivalent.
+
+Measured after adding the case (the catalog moved from 22 to 23 cases per
+sample, which is why every total below exceeds the 22-case numbers recorded
+earlier in this file):
+
+| Platform | Result | `XL-TRC-03` |
+|---|---|---|
+| `win-x64` | `9 sample(s), 207 result(s), 162 PASS, 0 FAIL, 45 SKIP` | PASS 9/9 |
+| `android-x64` | `4 sample(s), 92 result(s), 72 PASS, 0 FAIL, 20 SKIP` | PASS 4/4 |
+| `linux-x64` | `9 sample(s), 207 result(s), 143 PASS, 0 FAIL, 64 SKIP` | PASS 8/9 (`swift` SKIP: no `swiftc`) |
+
+The `linux-x64` row is one run under WSL2 with the Linux `kotlinc`
+(`2.4.21`) on `PATH`, so the Kotlin legs are included rather than SKIPped; the
+only full-column SKIP is `swift`. Successful toolchains for that run:
+`cargo`, `python3`, `node`, `dart`, `go`, `java 21`, `kotlinc`, `g++`, `cmake`.
+
+Per-language detail observed (`isolated=true` in every passing row):
+
+```text
+cpp/dart/go/java/kotlin/node/python/rust  threads=2 lines=4 isolated=true      (dart: isolate=2)
+node                                      threads=2 worker=2 isolated=true
+```
+
+After the Dart overlap fix the Dart row was re-run on all three platforms
+(`XL-TRC-03` only): `win-x64` PASS, `android-x64` PASS, `linux-x64` PASS, each
+reporting `threads=2 isolate=2 isolated=true`. The grid totals above are
+unchanged because only that one row's internals changed.
+
+Reproduction pitfalls found while measuring (not code changes):
+
+- Rust failed `rc=101` with `os error 2` from a half-unpacked crate in
+  `%TEMP%\kylinlogger\caches\cargo`; deleting that cache fixed it.
+- WSL2 terminates an idle distro and `/tmp` is not preserved across separate
+  `wsl` invocations, so the Linux core build, staging and runner must run in one
+  shell invocation.
+- The first Linux grid had 23 Dart FAILs because `dart` resolved to the Windows
+  Flutter `shared.sh` shim (CRLF); an explicit Linux `PATH` fixed it.
 
 ## Cross-platform parity gate (R-14)
 

@@ -42,19 +42,20 @@ void main() async {
   sample.e2eEnvironment = env;
   final tmpDir = config['tmpdir'];
 
-  runZonedGuarded(() {
-    void body() => sample.main(args);
+  runZonedGuarded(() async {
+    Future<void> body() => sample.main(args);
     if (tmpDir is String && tmpDir.isNotEmpty) {
       // The core redirects test-mode logs under TMPDIR, so Directory.systemTemp
       // is pinned to the same sandbox path instead of trusting the VM's view of it.
-      IOOverrides.runZoned(body, getSystemTempDirectory: () => Directory(tmpDir));
+      await IOOverrides.runZoned(body, getSystemTempDirectory: () => Directory(tmpDir));
     } else {
-      body();
+      await body();
     }
+    _log('KYLIN_E2E_DONE');
+    await Future<void>.delayed(const Duration(seconds: 1));
+    exit(0);
   }, (error, stack) {
     _log('KYLIN_E2E_ERROR $error');
+    exit(1);
   });
-  _log('KYLIN_E2E_DONE');
-  await Future<void>.delayed(const Duration(seconds: 1));
-  exit(0);
 }

@@ -7,6 +7,8 @@ import Foundation
 
 let service = "conformance-svc"
 let traceId = "0123456789abcdef0123456789abcdef"
+let traceA = "11111111111111111111111111111111"
+let traceB = "22222222222222222222222222222222"
 let childSpan = "bbbbbbbbbbbbbbbb"
 let envelopeFields = ["timestamp", "level", "service", "trace_id", "span_id",
                       "device_id", "logger", "message", "fields"]
@@ -25,6 +27,27 @@ struct Outcome {
     let status: String
     let detail: String
     var evidence: String? = nil
+}
+
+/// Two-party reusable barrier: both threads leave only after both arrive.
+final class Barrier2 {
+    private let condition = NSCondition()
+    private var count = 0
+    private var generation = 0
+
+    func wait() {
+        condition.lock()
+        let observed = generation
+        count += 1
+        if count == 2 {
+            count = 0
+            generation += 1
+            condition.broadcast()
+        } else {
+            while generation == observed { condition.wait() }
+        }
+        condition.unlock()
+    }
 }
 
 func options(_ pairs: [(String, Any)]) -> [String: Any] {
@@ -260,6 +283,55 @@ func caseTrc02() throws -> Outcome {
     return Outcome(status: ok ? "PASS" : "FAIL", detail: "nested span keeps parent trace")
 }
 
+func verifyTraceGroup(_ lines: [String], _ component: String, _ trace: String, _ other: String) -> Bool {
+    let group = lines.filter { $0.contains("\"logger\":\"\(component)\"") }
+    guard group.count == 2 else { return false }
+    let inside = group[0]
+    let outside = group[1]
+    guard inside.contains("\"trace_id\":\"\(trace)\"") && inside.contains("\"span_id\":null") else { return false }
+    guard outside.contains("\"trace_id\":null") && outside.contains("\"span_id\":null") else { return false }
+    return !group.contains { $0.contains("\"trace_id\":\"\(other)\"") }
+}
+
+func caseTrc03() throws -> Outcome {
+    let dir = try newDir("trc03")
+    let logger = try fileLogger("info", dir)
+    let barrier = Barrier2()
+    let errors = NSMutableArray()
+    let errorsLock = NSLock()
+    let dispatch = DispatchGroup()
+    let work: (String, String) -> Void = { trace, component in
+        do {
+            try logger.withTrace(trace, nil) {
+                barrier.wait()                       // both threads are inside a trace
+                try logger.info(component, "inside")
+                barrier.wait()                       // both logged before either pops
+            }
+            try logger.info(component, "outside")
+        } catch {
+            errorsLock.lock()
+            errors.add(String(describing: error))
+            errorsLock.unlock()
+        }
+    }
+    for pair in [(traceA, "trc3-a"), (traceB, "trc3-b")] {
+        dispatch.enter()
+        Thread {
+            work(pair.0, pair.1)
+            dispatch.leave()
+        }.start()
+    }
+    _ = dispatch.wait(timeout: .now() + 15)
+    try logger.flush()
+    logger.close()
+    let lines = readLines(dir)
+    let ok = lines.count == 4 && errors.count == 0
+        && verifyTraceGroup(lines, "trc3-a", traceA, traceB)
+        && verifyTraceGroup(lines, "trc3-b", traceB, traceA)
+    return Outcome(status: ok ? "PASS" : "FAIL",
+                   detail: "threads=2 lines=\(lines.count) isolated=\(ok)")
+}
+
 func caseDev01() throws -> Outcome {
     let dir = try newDir("dev01")
     let logger = try fileLogger(nil, dir)
@@ -482,6 +554,7 @@ func main() {
     runCase("XL-LVL-03", caseLvl03)
     runCase("XL-TRC-01", caseTrc01)
     runCase("XL-TRC-02", caseTrc02)
+    runCase("XL-TRC-03", caseTrc03)
     runCase("XL-DEV-01", caseDev01)
     runCase("XL-DEV-02", caseDev02)
     runCase("XL-RED-01", caseRed01)

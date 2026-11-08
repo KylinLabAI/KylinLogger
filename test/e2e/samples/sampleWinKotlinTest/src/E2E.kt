@@ -14,12 +14,18 @@ import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
 
 private const val SERVICE = "conformance-svc"
 private const val TRACE_ID = "0123456789abcdef0123456789abcdef"
+private const val TRACE_A = "11111111111111111111111111111111"
+private const val TRACE_B = "22222222222222222222222222222222"
 private const val CHILD_SPAN = "bbbbbbbbbbbbbbbb"
 
 private val ENVELOPE = listOf(
@@ -81,6 +87,16 @@ private fun readLines(dir: Path): List<String> {
         }
     }
     return out
+}
+
+private fun verifyTraceGroup(lines: List<String>, component: String, trace: String, other: String): Boolean {
+    val group = lines.filter { it.contains("\"logger\":\"$component\"") }
+    if (group.size != 2) return false
+    val inside = group[0]
+    val outside = group[1]
+    if (!inside.contains("\"trace_id\":\"$trace\"") || !inside.contains("\"span_id\":null")) return false
+    if (!outside.contains("\"trace_id\":null") || !outside.contains("\"span_id\":null")) return false
+    return group.none { it.contains("\"trace_id\":\"$other\"") }
 }
 
 private fun allText(dir: Path): String = buildString {
@@ -285,6 +301,36 @@ fun main(args: Array<String>) {
             lines[0].contains("\"span_id\":null") && lines[2].contains("\"span_id\":null") &&
             lines.all { it.contains("\"trace_id\":\"$TRACE_ID\"") }
         Outcome(if (ok) "PASS" else "FAIL", "nested span keeps parent trace")
+    }
+
+    runCase("XL-TRC-03") {
+        val dir = newDir("trc03")
+        val logger = fileLogger("info", dir)
+        val gate = CyclicBarrier(2)
+        val errors = Collections.synchronizedList(mutableListOf<String>())
+        fun worker(trace: String, component: String) {
+            try {
+                logger.withTrace(trace, null) {
+                    gate.await(10, TimeUnit.SECONDS)   // both threads inside their trace
+                    logger.info(component, "inside")
+                    gate.await(10, TimeUnit.SECONDS)   // both logged before either pops
+                }
+                logger.info(component, "outside")
+            } catch (exc: Throwable) {
+                errors.add(exc.toString())
+            }
+        }
+        val a = thread { worker(TRACE_A, "trc3-a") }
+        val b = thread { worker(TRACE_B, "trc3-b") }
+        a.join(15000)
+        b.join(15000)
+        logger.flush()
+        logger.close()
+        val lines = readLines(dir)
+        val ok = lines.size == 4 && errors.isEmpty() &&
+            verifyTraceGroup(lines, "trc3-a", TRACE_A, TRACE_B) &&
+            verifyTraceGroup(lines, "trc3-b", TRACE_B, TRACE_A)
+        Outcome(if (ok) "PASS" else "FAIL", "threads=2 lines=${lines.size} isolated=$ok")
     }
 
     runCase("XL-DEV-01") {
