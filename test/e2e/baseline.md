@@ -152,10 +152,10 @@ on the whole desktop set and moves the mask cases from SKIP to a real profile.
 | Change | Where | Effect |
 |---|---|---|
 | Multi-host manifests | every `test/e2e/samples/sampleWin*Test/sample.json` | `platforms` now lists `win-x64, mac-x64, mac-arm64, linux-x64, linux-arm64`. The sample code is platform-agnostic by contract (`KYLINLOGGER_DIR`/`KYLINLOGGER_LIB` only), so one manifest serves every desktop host instead of 25 duplicated `sampleMac*` / `sampleLinux*` directories. |
-| `KYLINMASK_*` reaches the samples | `test/e2e/lib/runner.py` | the pass env no longer strips `KYLINMASK_LIB`/`KYLINMASK_DIR`/`KYLINMASK_PROFILE`, so a CI-exported package makes `XL-RED-01/02` run against the real `logger-v1` profile. |
+| `KYLINMASK_*` reaches the samples | `test/e2e/lib/runner.py` | the pass env no longer strips `KYLINMASK_LIB`/`KYLINMASK_DIR`/`KYLINMASK_PROFILE`, so a CI-exported package reaches `XL-RED-01/02`. **Both are still SKIP today**: the package ships no `logger-v1` profile, so a masked run needs the `KYLINMASK_PROFILE` dev override (see "What a hosted pipeline cannot cover"). |
 | Fail-closed pass is explicit | `no-mask` pass in every manifest | blanks **both** `KYLINMASK_LIB` and `KYLINMASK_DIR`, so a host that sets the lib path cannot accidentally keep masking; `XL-RED-03` still proves fail-closed. |
-| Desktop CI rows | `.github/workflows/ci.yml` `e2e-core` | matrix `linux-x64` (ubuntu-latest), `mac-x64` (**macos-13**, Intel), `mac-arm64` (macos-latest), `win-x64`; each downloads its `build-test-package` artifact, unpacks into `assets/`, and calls the single entry point `test/e2e/run-core.sh`. |
-| Real mask in CI | same job, `Provision KylinMask` step | runs `python3 scripts/pull-kylinmask.py` and appends its `export KYLINMASK_DIR=…` line to `$GITHUB_ENV`; best-effort, so an unreachable host leaves the sink fail-closed and the cases SKIP with a reason. |
+| Desktop CI rows | `.github/workflows/ci.yml` `e2e-core` | matrix `linux-x64` (ubuntu-latest), `mac-x64` (**macos-15-intel**, Intel), `mac-arm64` (macos-latest), `win-x64`; each downloads its `build-test-package` artifact, unpacks into `assets/`, and calls the single entry point `test/e2e/run-core.sh`. |
+| Real mask in CI | same job, `Provision KylinMask` step | clones the private tooling with `GH_CI_PUBLIC_TOKEN`, runs `python3 scripts/pull-kylinmask.py`, and appends its `KYLINMASK_*` lines to `$GITHUB_ENV` **after stripping the script's `export ` prefix** (the runner rejects a prefixed name); best-effort, so an unreachable host leaves the sink fail-closed and the cases SKIP with a reason. |
 
 Re-measured on the Phase 1 host (`win-x64`) after the manifest change:
 
