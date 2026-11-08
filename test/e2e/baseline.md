@@ -65,19 +65,19 @@ no sample ran on that platform; **SKIP** = a sample manifest covers the host but
 its toolchain is absent there, so every case SKIPs with the missing tool named
 (the runner-synthesized cross-language case `XL-PAR-01` still reports PASS).
 
-| Language | win-x64 | win-arm64 | mac-x64 | mac-arm64 | linux-x64 | linux-arm64 | ios-arm64 | android-arm64 | ohos-arm64 |
-|---|---|---|---|---|---|---|---|---|---|
-| cpp | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
-| rust | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
-| python | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
-| go | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
-| node/ts | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
-| js-lite | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) |
-| arkts | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | ARTIFACT (P4) |
-| dart | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | BLOCKED (P3) | ARTIFACT (P4) |
-| java | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
-| kotlin | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | BLOCKED (P3) | N/A |
-| swift | **PASS** | N/A | PENDING CI | PENDING CI | **SKIP** | N/A | ARTIFACT (P3) | N/A | N/A |
+| Language | win-x64 | win-arm64 | mac-x64 | mac-arm64 | linux-x64 | linux-arm64 | ios-arm64 | android-x64 | android-arm64 | ohos-arm64 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| cpp | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | **PASS** | ARTIFACT (P3) | ARTIFACT (P4) |
+| rust | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | **PASS** | ARTIFACT (P3) | ARTIFACT (P4) |
+| python | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A | N/A |
+| go | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A | N/A |
+| node/ts | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A | N/A |
+| js-lite | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) |
+| arkts | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | ARTIFACT (P4) |
+| dart | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | **PASS** | ARTIFACT (P3) | ARTIFACT (P4) |
+| java | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A | N/A |
+| kotlin | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | **PASS** | ARTIFACT (P3) | N/A |
+| swift | **PASS** | N/A | PENDING CI | PENDING CI | **SKIP** | N/A | ARTIFACT (P3) | N/A | N/A | N/A |
 
 Per-cell evidence for the measured `win-x64` row — one report, nine manifests:
 
@@ -106,8 +106,9 @@ Cells in other columns are not marked PASS by assumption:
   facade compiles on top of the Java classes, and the Kotlin sample exercises
   that path end to end.
 - `android-arm64` is **ARTIFACT**: `scripts/build.py --platform android-arm64`
-  produced a verified AArch64 ELF core slice, but the Android sample runs on the
-  local x86_64 emulator (`sampleAndroidCppTest`, android-x64), not on arm64.
+  produced a verified AArch64 ELF core slice, but no arm64 device exists here;
+  every Android sample runs on the local x86_64 emulator (`android-x64`, see the
+  measured section below).
 - `ios-arm64` and `ohos-arm64` are **ARTIFACT**: the core slices were built and
   their architectures verified (Mach-O arm64 / arm64-sim / x86_64 archives, and an
   OHOS AArch64 `.so` plus the assembled `.har`), but no sample ran — there is no
@@ -285,4 +286,47 @@ Reproduction notes for a Windows host:
   (as is a `kotlinc` shim if the Kotlin install is the Windows one).
 - Build the core inside WSL (`cargo build --release` in `core/`); a Windows
   `linux-x64` cross-build needs a Linux linker and is not what was measured.
+
+## android-x64 grid (measured 2026-11-08)
+
+Four samples cover `android-x64`; the three new ones close plan punch-list item 2.
+
+| Item | Value |
+|---|---|
+| Host | Windows 11 `win-x64` driving `adb`; emulator `emulator-5554`, API 35, ABI `x86_64`, `dalvikvm` present on the device |
+| Core artifact | built per sample from `core/Cargo.toml` with `--target x86_64-linux-android` and the NDK 27.2 `x86_64-linux-android21-clang` linker |
+| Toolchains | Android SDK `build-tools 34.0.0` (`d8`), `platforms/android-34`, NDK `27.2.12479018`, platform-tools `adb 1.0.41`; JDK 21.0.12.1, Kotlin 2.4.21, cargo/rustc 1.98.1, Flutter 3.47.2 (Dart 3.13.2) |
+| Command | `$env:KYLIN_E2E_PLATFORM="android-x64"; python test/e2e/lib/runner.py --report <temp>/report-android-all.json` |
+| KylinMask | absent — the same four mask cases SKIP as on every other host |
+
+Result: `4 sample(s), 88 result(s), 68 PASS, 0 FAIL, 20 SKIP` (exit 0) —
+`XL-PAR-01` PASS across cpp, dart, kotlin and rust, i.e. the Android legs produce
+identical digests. Per sample that is 17 PASS / 5 SKIP (`cpp`, `rust`, `dart`,
+`kotlin`), matching the desktop profile case-for-case.
+
+How each binding reaches the device:
+
+| Sample | Binding mechanism on Android |
+|---|---|
+| `sampleAndroidCppTest` | direct link, native binary via `adb shell` |
+| `sampleAndroidRustTest` | Cargo binary for `x86_64-linux-android`, single source shared with `sampleWinRustTest` via a `[[bin]] path` |
+| `sampleAndroidKotlinTest` | **JNI backend of the Java wrapper** (`wrappers/java/src/android`), `javac` → `kotlinc` → `jar` → `d8` dex, run with `dalvikvm`; the Kotlin facade and public API are unchanged (no Kotlin/Native cinterop) |
+| `sampleAndroidDartTest` | Flutter app (`dart:ffi` has no standalone Android runtime): `flutter build apk --debug --target-platform android-x64`, core `.so` in `jniLibs/x86_64`; results are read back from the `flutter` logcat tag |
+
+Reproduction notes:
+
+- The Flutter shell has no process environment of its own, so the runner passes
+  its variables and CLI arguments as intent extras; `MainActivity` re-exports
+  them with `Os.setenv` (the core reads the *process* environment) and forwards
+  them to Dart over a `MethodChannel`. `TMPDIR` and `Directory.systemTemp` are
+  pinned to the same app-private directory, because the `XL-TST-01` redirect
+  compares both sides.
+- Kotlin: `d8` rejects a directory as input and needs an existing `--output` dir,
+  so `build.py` packs `jar`s first; `Files.readString(Path, Charset)` does not
+  exist on Android, hence `Files.readAllBytes` + `String(bytes, UTF_8)` in the
+  shared Kotlin sample.
+- `flutter build apk` must run with the project directory as cwd; the
+  `MethodChannel` config is delivered before `sample.main`, and result lines are
+  written through `debugPrintSynchronously` because the queued variant loses
+  them to the process exit.
 

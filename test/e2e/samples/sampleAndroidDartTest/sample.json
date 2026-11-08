@@ -1,0 +1,22 @@
+{
+  "name": "sampleAndroidDartTest",
+  "lang": "dart",
+  "platforms": ["android-x64"],
+  "core": "self",
+  "requires": ["python", "cargo", "adb", "flutter"],
+  "copy": ["core", "include", "wrappers/dart", "test/e2e/samples/sampleWinDartTest"],
+  "build": [
+    ["python", "build.py"]
+  ],
+  "run": ["python", "run.py"],
+  "repeat": 2,
+  "timeout": 900,
+  "passes": [
+    { "name": "default" },
+    { "name": "env", "env": { "KYLIN_LOG_DIR": "/data/local/tmp/kylinlogger-e2e/custom-logs" },
+      "cases": ["XL-ROT-02", "XL-BST-01"] },
+    { "name": "test-mode", "env": { "KYLIN_TEST_MODE": "1", "KYLIN_TEST_RUN_ID": "e2e-android" },
+      "cases": ["XL-TST-01"] },
+    { "name": "no-mask", "env": { "KYLINMASK_LIB": "", "KYLINMASK_DIR": "" }, "cases": ["XL-RED-03"] }
+  ]
+}
