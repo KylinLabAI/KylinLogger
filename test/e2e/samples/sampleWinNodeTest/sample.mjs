@@ -124,8 +124,12 @@ const CASES = {
     logger.flush();
     logger.close();
     const line = readLines(dir)[0] || {};
-    const ok = line.level === 'WARN' && JSON.stringify(line.fields)
-      === JSON.stringify({ latency_ms: 1200, nested: { region: 'cn-east', attempts: 3 } });
+    const fields = line.fields || {};
+    const nested = fields.nested || {};
+    const ok = line.level === 'WARN'
+      && fields.latency_ms === 1200
+      && nested.region === 'cn-east'
+      && nested.attempts === 3;
     return [ok ? 'PASS' : 'FAIL', 'nested fields preserved', line];
   },
 

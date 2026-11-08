@@ -174,10 +174,13 @@ Measured on this host after the toolchains were installed:
 - iOS: no sample can run here (`xcrun`/`xcodebuild`/`xcode-select`/`simctl` absent),
   but all three core static slices now build and are arch-verified on this host —
   see "Post-reboot re-verification (2026-11-08)" below.
-- `mac-x64`, `mac-arm64`, `linux-x64` stay **PENDING CI**: the `e2e-core` rows
-  exist but no macOS/Linux runner is available here.
-- `XL-RED-01/02` remain SKIP locally because the KylinMask package is absent here
-  (plan R-9); they become PASS/FAIL on a CI row that materializes the package.
+- `linux-x64` is measured locally under WSL2 (PR !17, re-measured at 23 cases
+  below); `mac-x64` and `mac-arm64` stay **PENDING CI** — the `e2e-core` rows
+  exist but no macOS runner is available here.
+- `XL-RED-01/02` and `XL-ENV-01/02` SKIPped while the KylinMask package was
+  absent here (plan R-9). The package was materialized on 2026-11-08 and all four
+  cases now PASS on `win-x64` and `linux-x64` — see "R-9 — mask cases (measured
+  2026-11-08)" below.
 
 ## Post-reboot re-verification (2026-11-08)
 
@@ -451,4 +454,78 @@ The runner also refuses a vacuous row: on a clean checkout with no resolved core
 artifact it now exits 2 with `error: no core artifact ... the row would test
 nothing` instead of printing 198 SKIPs and exiting 0. A row with the release
 package in `assets/` (the CI layout) or in `build/dist/` runs normally.
+
+## R-9 — mask cases (measured 2026-11-08)
+
+`XL-ENV-01`, `XL-ENV-02`, `XL-RED-01` and `XL-RED-02` used to SKIP on every
+host because no KylinMask native package was installed. The package is now
+materialized with the canonical consumer flow, and the blocker turned out to be
+two defects on the KylinLogger side, not the package's availability:
+
+1. **Wrong ABI.** `core/src/redaction_sink.rs` bound the v1 signatures
+   (`create(json)` / `mask_json(handle, json)` — NUL-terminated, no `err`).
+   The published rc4 exports **v2**: `kylinmask_create(const char*, size_t,
+   int32_t*)` and `kylinmask_mask_json(handle, const char*, size_t, int32_t*)`.
+   Calling v1 against v2 passed garbage as the `err` out-pointer, so the library
+   faulted (`access violation writing 0x8`) on **every** case, masking or not.
+   The fix binds v2 and passes explicit byte lengths plus a real `&mut err`.
+2. **Wrong library path.** The package lays native libs out as
+   `lib/<platform-slot>/<name>` (e.g. `lib/windows-x64/kylinmask.dll`,
+   `lib/linux-x64/libkylinmask.so`), while the loader only looked at the flat
+   `<dir>/lib/<name>`. `platform_slot()` now maps `(OS, ARCH)` to the published
+   slot and tries `lib/<slot>/<name>`, then `<slot>/lib/<name>`, then the legacy
+   flat path; `KYLINMASK_LIB` still wins.
+
+One test-side defect surfaced once masking actually ran: `XL-ENV-02` in the
+node and dart samples compared the whole `fields` object with
+`JSON.stringify`/`jsonEncode`, so a mask round-trip (which reorders keys) failed
+the case. Both now assert the individual values (`latency_ms === 1200`,
+`nested.region === 'cn-east'`, `nested.attempts === 3`), which is what the case
+means.
+
+Provenance of the package used for these runs:
+
+| Item | Value |
+|---|---|
+| Declared version | `kylinartifacts.json` → `kylinmask v0.1.0-rc4` |
+| Install path | `python scripts/pull-kylinmask.py` → `kyart` store `%LOCALAPPDATA%\kylin\kylinartifacts-store\store\kylinmask\v0.1.0-rc4`, linked to `vendor/kylinmask/` |
+| Slots installed | `windows-x64` (native), `ts-any`, `dart-any` |
+| Profile | **not shipped in the package**; the run used the documented `KYLINMASK_PROFILE` dev override on the local KylinMask checkout (`configs/profiles/logger-v1.json`) |
+| Env | `KYLINMASK_DIR=<worktree>/vendor/kylinmask`, `KYLINMASK_PROFILE=<KylinMask checkout>/configs/profiles/logger-v1.json`, `KYLINMASK_LIB` unset |
+
+Measured after the fix (core rebuilt from the task branch; catalog unchanged at
+23 cases):
+
+| Platform | Result | `ENV-01` | `ENV-02` | `RED-01` | `RED-02` |
+|---|---|---|---|---|---|
+| `win-x64` | `9 sample(s), 207 result(s), 198 PASS, 0 FAIL, 9 SKIP` | PASS 9/9 | PASS 9/9 | PASS 9/9 | PASS 9/9 |
+| `linux-x64` (WSL2) | `9 sample(s), 207 result(s), 175 PASS, 0 FAIL, 32 SKIP` | PASS 8/9 | PASS 8/9 | PASS 8/9 | PASS 8/9 |
+
+The only `win-x64` SKIP is `XL-ERR-01` (9), which needs the error contract, not
+KylinMask. On `linux-x64` the 32 SKIPs are `swift` 22 of 23 (no `swiftc`; the
+synthesized `XL-PAR-01` row still reports PASS), `cpp`/`rust` `XL-DEV-02` (2),
+and `XL-ERR-01` for the eight languages that ran (8). `XL-RED-03` (the dedicated
+fail-closed pass) still PASSes on both, and `XL-PAR-01` now aggregates
+`XL-ENV-01`, `XL-RED-01` and `XL-LVL-01` digests instead of only `XL-LVL-01`.
+
+Observed `XL-RED-01` detail: every language reports the nested field masked
+(eight report `nested=2`; `go` reports `nested=true`) and no raw value survived.
+On `win-x64` six of the nine report the exact string `masked=9 nested=2 leak=0`,
+while `cpp`/`python` report an empty `leak=[]` and `go` reports
+`masked=true nested=true leak=[]`; `linux-x64` shows the same pattern for its
+eight languages (`swift` SKIP). Because `XL-RED-01` is a parity case, the new
+legs also prove the masked digest is identical across all languages that ran.
+
+Still host-bound / not re-measured here: the Android emulator is `x86_64` while
+the published package ships **only** `android-arm64`, so the four mask cases
+would still SKIP on `android-x64` — that grid was measured before this fix and
+was not re-run here, and the rest of its cases do not depend on KylinMask. No
+Android `arm64` device exists here. One packaging gap is recorded for upstream,
+not patched here: the package ships no `configs/profiles/logger-v1.json`, so the
+run needs the `KYLINMASK_PROFILE` override. The `v0.1.0-rc1` constant in
+`scripts/pull-kylinmask.py:35` is only a fallback — `kylinartifacts.json` (rc4)
+is authoritative and the installed store is rc4. One pre-existing runner
+behaviour is left as a follow-up: the synthesized `XL-PAR-01` row is assigned to
+every language, so a fully-SKIP language column (e.g. `swift` on Linux) still
+shows `PASS` even though it produced no digest.
 

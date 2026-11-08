@@ -224,11 +224,12 @@ Future<void> main(List<String> args) async {
       logger.close();
       final lines = readLines(dir);
       final line = lines.isEmpty ? <String, dynamic>{} : lines.first;
+      final fields = (line['fields'] as Map?) ?? const {};
+      final nested = (fields['nested'] as Map?) ?? const {};
       final ok = line['level'] == 'WARN'
-          && jsonEncode(line['fields']) == jsonEncode({
-            'latency_ms': 1200,
-            'nested': {'region': 'cn-east', 'attempts': 3},
-          });
+          && fields['latency_ms'] == 1200
+          && nested['region'] == 'cn-east'
+          && nested['attempts'] == 3;
       return [ok ? 'PASS' : 'FAIL', 'nested fields preserved', lines.isEmpty ? null : line];
     },
     'XL-LVL-01': () {
