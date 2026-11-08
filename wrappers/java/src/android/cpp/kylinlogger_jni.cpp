@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 #include "kylinlogger.h"
@@ -19,16 +20,40 @@ namespace {
 // split into surrogate pairs), which diverges from the standard UTF-8 the C ABI
 // carries. Both directions therefore go through java.lang.String byte arrays with
 // the "UTF-8" charset, the same bytes the FFM backend allocates.
+//
+// The class, its method ids and the charset string are resolved once and held as
+// global refs: `log` is the hot path and those lookups are per-record work
+// otherwise. The ids are process-wide, so a single cache serves every thread.
+struct Utf8Handles {
+    jclass string_class = nullptr;
+    jmethodID get_bytes = nullptr;
+    jmethodID ctor = nullptr;
+    jstring charset = nullptr;
+};
+
+Utf8Handles& Handles(JNIEnv* env) {
+    static Utf8Handles handles;
+    static std::once_flag once;
+    std::call_once(once, [env] {
+        jclass local_class = env->FindClass("java/lang/String");
+        handles.string_class = static_cast<jclass>(env->NewGlobalRef(local_class));
+        env->DeleteLocalRef(local_class);
+        handles.get_bytes = env->GetMethodID(handles.string_class, "getBytes", "(Ljava/lang/String;)[B");
+        handles.ctor = env->GetMethodID(handles.string_class, "<init>", "([BLjava/lang/String;)V");
+        jstring local_charset = env->NewStringUTF("UTF-8");
+        handles.charset = static_cast<jstring>(env->NewGlobalRef(local_charset));
+        env->DeleteLocalRef(local_charset);
+    });
+    return handles;
+}
+
 std::string ToUtf8(JNIEnv* env, jstring value) {
     if (value == nullptr) {
         return std::string();
     }
-    jclass string_class = env->FindClass("java/lang/String");
-    jmethodID get_bytes = env->GetMethodID(string_class, "getBytes", "(Ljava/lang/String;)[B");
-    jstring charset = env->NewStringUTF("UTF-8");
-    jbyteArray bytes = static_cast<jbyteArray>(env->CallObjectMethod(value, get_bytes, charset));
-    env->DeleteLocalRef(charset);
-    env->DeleteLocalRef(string_class);
+    Utf8Handles& handles = Handles(env);
+    jbyteArray bytes = static_cast<jbyteArray>(
+            env->CallObjectMethod(value, handles.get_bytes, handles.charset));
     if (bytes == nullptr || env->ExceptionCheck()) {
         env->ExceptionClear();
         return std::string();
@@ -43,16 +68,13 @@ std::string ToUtf8(JNIEnv* env, jstring value) {
 jstring ToJava(JNIEnv* env, const char* value) {
     const char* text = value == nullptr ? "" : value;
     size_t length = std::strlen(text);
-    jclass string_class = env->FindClass("java/lang/String");
+    Utf8Handles& handles = Handles(env);
     jbyteArray bytes = env->NewByteArray(static_cast<jsize>(length));
     env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(length),
                             reinterpret_cast<const jbyte*>(text));
-    jmethodID ctor = env->GetMethodID(string_class, "<init>", "([BLjava/lang/String;)V");
-    jstring charset = env->NewStringUTF("UTF-8");
-    jstring out = static_cast<jstring>(env->NewObject(string_class, ctor, bytes, charset));
-    env->DeleteLocalRef(charset);
+    jstring out = static_cast<jstring>(
+            env->NewObject(handles.string_class, handles.ctor, bytes, handles.charset));
     env->DeleteLocalRef(bytes);
-    env->DeleteLocalRef(string_class);
     return out;
 }
 
