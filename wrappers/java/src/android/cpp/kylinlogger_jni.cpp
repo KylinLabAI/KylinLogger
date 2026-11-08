@@ -8,26 +8,52 @@
 #include <jni.h>
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #include "kylinlogger.h"
 
 namespace {
 
+// JNI's own string helpers speak *modified* UTF-8 (supplementary characters are
+// split into surrogate pairs), which diverges from the standard UTF-8 the C ABI
+// carries. Both directions therefore go through java.lang.String byte arrays with
+// the "UTF-8" charset, the same bytes the FFM backend allocates.
 std::string ToUtf8(JNIEnv* env, jstring value) {
     if (value == nullptr) {
         return std::string();
     }
-    const char* chars = env->GetStringUTFChars(value, nullptr);
-    std::string out(chars == nullptr ? "" : chars);
-    if (chars != nullptr) {
-        env->ReleaseStringUTFChars(value, chars);
+    jclass string_class = env->FindClass("java/lang/String");
+    jmethodID get_bytes = env->GetMethodID(string_class, "getBytes", "(Ljava/lang/String;)[B");
+    jstring charset = env->NewStringUTF("UTF-8");
+    jbyteArray bytes = static_cast<jbyteArray>(env->CallObjectMethod(value, get_bytes, charset));
+    env->DeleteLocalRef(charset);
+    env->DeleteLocalRef(string_class);
+    if (bytes == nullptr || env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return std::string();
     }
+    jsize length = env->GetArrayLength(bytes);
+    std::string out(static_cast<size_t>(length), '\0');
+    env->GetByteArrayRegion(bytes, 0, length, reinterpret_cast<jbyte*>(&out[0]));
+    env->DeleteLocalRef(bytes);
     return out;
 }
 
 jstring ToJava(JNIEnv* env, const char* value) {
-    return env->NewStringUTF(value == nullptr ? "" : value);
+    const char* text = value == nullptr ? "" : value;
+    size_t length = std::strlen(text);
+    jclass string_class = env->FindClass("java/lang/String");
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(length));
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(length),
+                            reinterpret_cast<const jbyte*>(text));
+    jmethodID ctor = env->GetMethodID(string_class, "<init>", "([BLjava/lang/String;)V");
+    jstring charset = env->NewStringUTF("UTF-8");
+    jstring out = static_cast<jstring>(env->NewObject(string_class, ctor, bytes, charset));
+    env->DeleteLocalRef(charset);
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(string_class);
+    return out;
 }
 
 KylinLoggerHandle* HandleOf(jlong handle) {
@@ -102,7 +128,10 @@ Java_ai_kylinlab_kylinlogger_KylinLogger_nTracePush(JNIEnv* env, jclass, jstring
                                                     jstring span_id) {
     std::string trace_s = ToUtf8(env, trace_id);
     std::string span_s = ToUtf8(env, span_id);
-    return kylinlogger_trace_push(trace_s.c_str(), span_s.c_str());
+    // A null span must reach the core as NULL, exactly as the FFM backend's
+    // cstr() does; an empty string would be a different span.
+    const char* span = span_id == nullptr ? nullptr : span_s.c_str();
+    return kylinlogger_trace_push(trace_s.c_str(), span);
 }
 
 JNIEXPORT jint JNICALL

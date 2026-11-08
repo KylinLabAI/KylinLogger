@@ -80,8 +80,14 @@ public final class KylinLogger implements AutoCloseable {
     private static native String nLastError();
 
     private static String lastError() {
-        String message = nLastError();
-        return message == null || message.isEmpty() ? "unknown error" : message;
+        try {
+            String message = nLastError();
+            return message == null || message.isEmpty() ? "unknown error" : message;
+        } catch (KylinLoggerException e) {
+            throw e;
+        } catch (Throwable t) {
+            return "unknown error";
+        }
     }
 
     private static void check(int rc) {
@@ -91,8 +97,14 @@ public final class KylinLogger implements AutoCloseable {
     }
 
     private void emit(String level, String component, String message, Map<String, Object> fields) {
-        check(nLog(handle, level, component, message,
-                fields == null ? null : Json.encode(fields)));
+        try {
+            check(nLog(handle, level, component, message,
+                    fields == null ? null : Json.encode(fields)));
+        } catch (KylinLoggerException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new KylinLoggerException("log failed: " + t);
+        }
     }
 
     public void log(String level, String component, String message, Map<String, Object> fields) {
@@ -113,58 +125,108 @@ public final class KylinLogger implements AutoCloseable {
     public void fatal(String component, String message, Map<String, Object> fields) { emit("fatal", component, message, fields); }
 
     public KylinLogger child(String component) {
-        long child = nChild(handle, component);
-        if (child == 0) {
-            throw new KylinLoggerException(lastError());
+        try {
+            long child = nChild(handle, component);
+            if (child == 0) {
+                throw new KylinLoggerException(lastError());
+            }
+            return new KylinLogger(child);
+        } catch (KylinLoggerException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new KylinLoggerException("child failed: " + t);
         }
-        return new KylinLogger(child);
     }
 
     public void setLevel(String level) {
-        check(nSetLevel(handle, level));
+        try {
+            check(nSetLevel(handle, level));
+        } catch (KylinLoggerException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new KylinLoggerException("setLevel failed: " + t);
+        }
     }
 
     public void flush() {
-        check(nFlush(handle));
+        try {
+            check(nFlush(handle));
+        } catch (KylinLoggerException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new KylinLoggerException("flush failed: " + t);
+        }
     }
 
     public long queueDropped() {
-        return nQueueDropped(handle);
+        try {
+            return nQueueDropped(handle);
+        } catch (Throwable t) {
+            throw new KylinLoggerException("queueDropped failed: " + t);
+        }
     }
 
     /** Bind a trace context for the duration of {@code fn} (thread-local push/pop). */
     public <T> T withTrace(String traceId, String spanId, java.util.function.Supplier<T> fn) {
-        check(nTracePush(traceId, spanId));
+        try {
+            check(nTracePush(traceId, spanId));
+        } catch (KylinLoggerException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new KylinLoggerException("tracePush failed: " + t);
+        }
         try {
             return fn.get();
         } finally {
-            nTracePop();
+            try {
+                nTracePop();
+            } catch (Throwable ignored) {
+                // best-effort pop
+            }
         }
     }
 
     @Override
     public void close() {
         if (handle != 0) {
-            nDestroy(handle);
+            try {
+                nDestroy(handle);
+            } catch (Throwable ignored) {
+                // best-effort destroy
+            }
             handle = 0;
         }
     }
 
     /** Bootstrap the logger. Glue over {@code kylinlogger_create}. */
     public static KylinLogger init(Map<String, Object> options) {
-        long handle = nCreate(Json.encode(options));
-        if (handle == 0) {
-            throw new KylinLoggerException(lastError());
+        try {
+            long handle = nCreate(Json.encode(options));
+            if (handle == 0) {
+                throw new KylinLoggerException(lastError());
+            }
+            return new KylinLogger(handle);
+        } catch (KylinLoggerException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new KylinLoggerException("init failed: " + t);
         }
-        return new KylinLogger(handle);
     }
 
     public static String coreVersion() {
-        return nVersion();
+        try {
+            return nVersion();
+        } catch (Throwable t) {
+            throw new KylinLoggerException("version failed: " + t);
+        }
     }
 
     public static String propagationHeader() {
-        return nPropagationHeader();
+        try {
+            return nPropagationHeader();
+        } catch (Throwable t) {
+            throw new KylinLoggerException("propagationHeader failed: " + t);
+        }
     }
 
     /** Minimal JSON encoder (glue only). */

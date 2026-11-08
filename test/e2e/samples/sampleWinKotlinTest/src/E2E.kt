@@ -307,10 +307,17 @@ fun main(args: Array<String>) {
     }
 
     runCase("XL-DEV-02") {
-        // Android has no resolvable host name in every configuration, so an
-        // unreadable host is a SKIP (with a reason), never a FAIL.
-        val hostname = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()
-        if (hostname.isNullOrBlank() || hostname.length < 3) {
+        val hostname = try {
+            InetAddress.getLocalHost().hostName
+        } catch (exc: Exception) {
+            // An Android app has no resolvable host name in every configuration,
+            // so an unreadable host is a SKIP there — elsewhere it stays a FAIL.
+            if (platform.startsWith("android")) {
+                return@runCase Outcome("SKIP", "hostname unavailable on Android: $exc")
+            }
+            throw exc
+        }
+        if (hostname.isBlank() || hostname.length < 3) {
             return@runCase Outcome("SKIP", "hostname unavailable")
         }
         val dir = newDir("dev02")

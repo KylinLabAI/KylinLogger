@@ -312,18 +312,34 @@ void main(List<String> args) {
     'XL-QUE-01': () {
       final dir = newDir('que01');
       final logger = init(service: service, level: 'info', dest: 'file', logDir: dir);
+      // Capacity is fixed at 1024 and the drain worker runs concurrently, so a
+      // burst can finish without ever overflowing. Escalate until the bounded
+      // queue reports a drop (the property under test), inside the same 10 s
+      // budget the case allows.
       const burst = 5000;
       final watch = Stopwatch()..start();
-      for (var index = 0; index < burst; index += 1) {
-        logger.info('app', 'burst $index');
+      var sent = 0;
+      var attempts = 0;
+      var dropped = 0;
+      while (dropped == 0 && watch.elapsedMilliseconds < 8000) {
+        for (var index = 0; index < burst; index += 1) {
+          logger.info('app', 'burst ${sent + index}');
+        }
+        sent += burst;
+        attempts += 1;
+        logger.flush();
+        dropped = logger.queueDropped();
       }
       final elapsed = watch.elapsedMilliseconds / 1000.0;
-      logger.flush();
-      final dropped = logger.queueDropped();
       logger.close();
       final lines = readLines(dir);
-      final ok = dropped > 0 && elapsed < 10 && lines.isNotEmpty;
-      return [ok ? 'PASS' : 'FAIL', 'dropped=$dropped in ${elapsed.toStringAsFixed(3)}s lines=${lines.length}'];
+      // Every record is either written or counted as dropped: no silent loss.
+      final ok = dropped > 0 && elapsed < 10 && lines.length + dropped == sent;
+      return [
+        ok ? 'PASS' : 'FAIL',
+        'dropped=$dropped of $sent in ${elapsed.toStringAsFixed(3)}s '
+            'after $attempts burst(s), lines=${lines.length}',
+      ];
     },
     'XL-QUE-02': () {
       final dir = newDir('que02');

@@ -189,7 +189,7 @@ drift.
 | Go sample regression | `runtime/cgo: gcc: exit status 1`. `C:\msys64\mingw64\x86_64-w64-mingw32\bin\as.exe` aborted (`0xC0000139` / DLL-not-found) because machine-PATH directories (Intel WiFi `zlib1.dll`, `android-sdk\platform-tools\libwinpthread-1.dll`) shadowed MSYS2's DLLs before MSYS2's PATH entry. Repaired by copying MSYS2's `libwinpthread-1.dll`, `libintl-8.dll`, `libiconv-2.dll`, `zlib1.dll`, `libgcc_s_seh-1.dll` into `x86_64-w64-mingw32\bin` (application-directory search wins over PATH); verified with `gcc -c` and `as --version` → `GNU assembler (GNU Binutils) 2.47`. |
 | Rust sample regression | `build cargo: rc=101`, `failed to read ...\itoa-1.0.18\Cargo.toml` — a half-unpacked crate in `%TEMP%\kylinlogger\caches\cargo\registry` left by concurrent cargo runs. Repaired by deleting that registry cache and rebuilding (1m01s). |
 | Desktop grid (re-run) | `9 sample(s), 198 result(s), 153 PASS, 0 FAIL, 45 SKIP` (exit 0); `XL-PAR-01` PASS across all nine languages — identical to Phase 1. |
-| Android (re-run) | emulator `e2e_api35` booted headless, then `KYLIN_E2E_PLATFORM=android-x64 sampleAndroidCppTest` → `22 result(s), 16 PASS, 0 FAIL, 6 SKIP`. |
+| Android (re-run) | emulator `e2e_api35` booted headless, then `KYLIN_E2E_PLATFORM=android-x64 sampleAndroidCppTest` → `22 result(s), 16 PASS, 0 FAIL, 6 SKIP`. The later four-sample grid re-measures the same manifest at 17 PASS / 5 SKIP: `XL-DEV-02` PASSes once the device exposes a host name. |
 
 ### P2 — js-lite / WASM (blocker measured, not assumed)
 
@@ -295,7 +295,7 @@ Four samples cover `android-x64`; the three new ones close plan punch-list item 
 |---|---|
 | Host | Windows 11 `win-x64` driving `adb`; emulator `emulator-5554`, API 35, ABI `x86_64`, `dalvikvm` present on the device |
 | Core artifact | built per sample from `core/Cargo.toml` with `--target x86_64-linux-android` and the NDK 27.2 `x86_64-linux-android21-clang` linker |
-| Toolchains | Android SDK `build-tools 34.0.0` (`d8`), `platforms/android-34`, NDK `27.2.12479018`, platform-tools `adb 1.0.41`; JDK 21.0.12.1, Kotlin 2.4.21, cargo/rustc 1.98.1, Flutter 3.47.2 (Dart 3.13.2) |
+| Toolchains | Android SDK `build-tools 34.0.0` (`d8`), `platforms/android-34`, NDK `27.2.12479018`, platform-tools `adb 1.0.41`; JDK 21.0.11, Kotlin 2.4.21, cargo/rustc 1.98.0, Flutter 3.47.2 (Dart 3.13.2) |
 | Command | `$env:KYLIN_E2E_PLATFORM="android-x64"; python test/e2e/lib/runner.py --report <temp>/report-android-all.json` |
 | KylinMask | absent — the same four mask cases SKIP as on every other host |
 
