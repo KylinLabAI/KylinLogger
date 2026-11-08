@@ -529,3 +529,63 @@ behaviour is left as a follow-up: the synthesized `XL-PAR-01` row is assigned to
 every language, so a fully-SKIP language column (e.g. `swift` on Linux) still
 shows `PASS` even though it produced no digest.
 
+## Pipeline-based verification (assessed and wired 2026-11-08)
+
+The remaining §9.1 items are verification tasks, so the question is which
+pipeline can carry them. This section records what the pipelines actually are
+before anything was wired, and what the new dispatchable workflow proves.
+
+### What exists (assessed)
+
+| Pipeline | File | Verification jobs | Ever produced a result? |
+|---|---|---|---|
+| GitHub Actions CI | `.github/workflows/ci.yml` | `test` (3 OS), `e2e-core` (linux-x64, mac-x64, mac-arm64, win-x64), `e2e-parity`, `build-test-package` (4 rows), `publish-test-package` | **No.** `gh run list` on 2026-11-08 returns only the scheduled "Auto Cleanup Artifacts & Caches" workflow for the whole history; `CI — Internal Test Environment` and `Release` are active with **zero** runs. |
+| GitHub Actions release | `.github/workflows/release.yml` | `build-libs` (4 rows), `publish-kylinartifacts` | No — same history. |
+| Woodpecker macOS | `.woodpecker/ci-macos.yaml` | builds the darwin/ios/android slices, calls `run-core.sh --report build/e2e/mac-x64.json` | Unreadable at assessment time: the server (`192.168.3.158:8000`) did not answer a 5 s probe. Every §9.2 number in this file came from a local host run, not from pipeline output. |
+| Woodpecker Windows | `.woodpecker/ci-windows.yaml` | builds the Windows slice, calls `run-core.sh --report build/e2e/win-x64.json` | Same — no pipeline output is recorded here. |
+| Woodpecker hub | `.woodpecker/ci-hub.yaml` | parity gate + publish | Same. |
+
+Three structural facts follow from the inventory:
+
+- `ci.yml` / `release.yml` are **tag-driven** (`ci.yml` gates every job on
+  `contains(inputs.RELEASE_TAG, '-rc')`; `release.yml` on a non-`-rc` `v*` tag),
+  so neither can be dispatched for verification alone. Nothing triggerable
+  existed before `e2e-verify.yml`.
+- The Woodpecker fleet has **one macOS agent, `darwin/amd64`** (an Intel Mac).
+  A workflow asking for `darwin/arm64` stays `pending` forever
+  (`KylinAgents/user-config/woodpecker-info.md` §3), so `mac-arm64` can only
+  ever be verified on a hosted macOS arm64 runner.
+- `ci.yml`'s `e2e-core` mac-x64 row was pinned to **`macos-13`**, which GitHub
+  retired (macOS 14 images retired on 2026-11-02). The row could not schedule
+  even if the workflow had been dispatched, so it is now `macos-15-intel`,
+  the current x64 macOS image.
+
+### The dispatchable path (`.github/workflows/e2e-verify.yml`)
+
+Trigger: `gh workflow run e2e-verify.yml -f REF=master` — event
+`workflow_dispatch`, no tag input, no publish step.
+
+| Job | Row | What it runs | What it proves |
+|---|---|---|---|
+| `e2e-desktop` | `linux-x64`, `win-x64` | `build.py build --lang rust --platform <row> --strict`, then `run-core.sh` | the desktop sample set on the two rows that already had local evidence — the parity control (`swift` SKIPs: no `swiftc` on either image) |
+| `e2e-desktop` | `mac-x64` (`macos-15-intel`) | same | the same samples actually execute on Intel macOS, which no pipeline had ever shown |
+| `e2e-desktop` | `mac-arm64` (`macos-latest`) | same | Apple-silicon macOS — a runner the fleet does not own |
+| `e2e-parity` | all four | `run-core.sh --parity` over the four uploaded reports | one language emits ONE digest per parity case on every OS (R-14) |
+| `ios-slices` | `ios-arm64` | `build.py build --platform ios-arm64 --allow-cross --strict`, `lipo -info`, `xcodebuild -create-xcframework` | §9.1 row 3, slice half: the device slice is a real arm64 archive and assembles into an XCFramework (no Apple toolchain exists on the dev host) |
+| `e2e-android` | `android-x64` | `KYLIN_E2E_PLATFORM=android-x64 run-core.sh` on an API 35 **x86_64** emulator | §9.1 row 3, execution half: `cpp`, `rust` and `kotlin` run in a pipeline instead of by hand (`dart` SKIPs — the image has no Flutter); `XL-RED-01/02` SKIP with the missing-slot reason and the row exits 0 with zero FAIL |
+
+Each row uploads its JSON report as a workflow artifact, so a PASS in the
+report is traceable to the run that produced it — the same rule this file has
+followed since Phase 0.
+
+### What a hosted pipeline cannot cover (stated plainly)
+
+| Item | Why it stays out of reach | Class |
+|---|---|---|
+| §9.1 row 4 (OHOS samples) | `ohos-arm64` needs a HarmonyOS device or emulator image; hosted runners have neither (`hdc list targets` is `[Empty]` on the dev host). Needs a **self-hosted HarmonyOS runner**; otherwise the row stays open. | infrastructure |
+| §9.1 row 3 (iOS **samples**) | `ios-sim-x64` / `ios-sim-arm64` are `BUILD_STAGE_ONLY` in `scripts/build.py` and absent from `PRODUCIBLE_SLUGS`, so no simulator-linked sample can be built. The device slice and its XCFramework are the furthest the current build goes. | code gap — not host capability |
+| `android-x64` mask cases | the published KylinMask `v0.1.0-rc4` package ships `android-arm64` but **no `android-x64`** slot. On the x86_64 emulator `XL-RED-01/02` SKIP. A future package release that adds the slot **and** ships `logger-v1` flips them to PASS; until both exist the workflow cannot set `KYLINMASK_PROFILE` to anything real. | package gap |
+| `configs/profiles/logger-v1.json` in the package | the package ships no profile, so every masked run depends on the `KYLINMASK_PROFILE` dev override — a packaging defect, not a verification gap. | code / packaging defect |
+| `XL-PAR-01` aggregation | the synthesized row is assigned to every language, so a fully-SKIP column (`swift` on Linux) still reports PASS; the row is not a measurement there (see the R-9 section above). | code defect in `test/e2e/lib/runner.py` |
+| P2 `js-lite` | blocked on a WASM core; a pipeline can only run a port that exists. | core work |
+

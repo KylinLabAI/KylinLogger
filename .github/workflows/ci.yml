@@ -148,8 +148,9 @@ jobs:
   # reports one reasoned SKIP per case (and `--strict` turns every SKIP fatal),
   # so a missing toolchain can never masquerade as PASS.
   #
-  # `macos-13` is the Intel image: `macos-latest` is arm64-only, so mac-x64 was
-  # never exercised before Phase 1 (plan §5.1).
+  # `macos-15-intel` is the current x64 macOS image: `macos-latest` is
+  # arm64-only, so mac-x64 was never exercised before Phase 1 (plan §5.1).
+  # (`macos-13` was retired; macOS 14 images retired on 2026-11-02.)
   # ------------------------------------------------------------------
   e2e-core:
     name: E2E core gate (${{ matrix.platform }})
@@ -165,7 +166,7 @@ jobs:
           - os: ubuntu-latest
             artifact: linux-x64
             platform: linux-x64
-          - os: macos-13
+          - os: macos-15-intel
             artifact: darwin-x64
             platform: mac-x64
           - os: macos-latest
