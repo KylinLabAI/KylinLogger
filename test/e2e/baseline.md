@@ -334,9 +334,10 @@ Reproduction notes:
 
 `test/e2e/lib/runner.py --parity <report...>` compares the per-language digest of
 every catalog case marked `parity` (`XL-ENV-01`, `XL-LVL-01`, `XL-RED-01`) across
-platform reports: one language must produce **one** digest. A language present on
-fewer than two platforms is not comparable and is reported as such; a run that
-compares nothing exits non-zero, so the gate can never pass vacuously.
+platform reports: one language must produce **one** digest. A case whose languages
+appear on only one platform is printed as `NOT-COMPARED` (never a silent or
+implied PASS), and a run where nothing was comparable exits non-zero, so the gate
+can never pass vacuously.
 
 CI wiring — one entry in both systems, never per-language commands:
 
@@ -353,9 +354,9 @@ Measured locally with three real reports (`win-x64`, `linux-x64`, `android-x64`)
 ```text
 platforms: android-x64, linux-x64, win-x64
 == cross-platform parity ==
-  XL-ENV-01  PASS  no language on two platforms
+  XL-ENV-01  NOT-COMPARED  no language on two platforms
   XL-LVL-01  PASS  cpp, dart, go, java, kotlin, node, python, rust
-  XL-RED-01  PASS  no language on two platforms
+  XL-RED-01  NOT-COMPARED  no language on two platforms
 summary: 3 platform(s), 8 language comparison(s), 0 FAIL
 ```
 

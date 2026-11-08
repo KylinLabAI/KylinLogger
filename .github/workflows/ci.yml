@@ -229,12 +229,12 @@ jobs:
               *.zip)          unzip -q "$asset" -d assets ;;
             esac
           done
-          test/e2e/run-core.sh --report "${RUNNER_TEMP}/e2e-report.json"
+          test/e2e/run-core.sh --report "${RUNNER_TEMP}/e2e-report-${{ matrix.platform }}.json"
       - name: Upload the E2E report (input of the parity gate)
         uses: actions/upload-artifact@v4
         with:
           name: e2e-report-${{ matrix.platform }}
-          path: ${{ runner.temp }}/e2e-report.json
+          path: ${{ runner.temp }}/e2e-report-${{ matrix.platform }}.json
           retention-days: 1
           if-no-files-found: error
 

@@ -110,7 +110,7 @@ steps:
       # run-core.sh, so both CI systems call the same comparator. Missing toolchains
       # SKIP with a reason (never a PASS); a failing case fails this step. The report
       # feeds the hub's cross-platform parity gate.
-      - test\e2e\run-core.cmd --report build\e2e\win-x64.json
+      - call test\e2e\run-core.cmd --report build\e2e\win-x64.json
       - dir build\e2e
       # Bridge push. The UNC prefix is assembled from a variable ON PURPOSE — the rewrite
       # happens BEFORE YAML parsing, inside the pipeline builder, not in this step's shell:

@@ -440,7 +440,10 @@ def compare_reports(paths: list[str], catalog: dict) -> int:
             failures.append(f"{case}: digest divergence across platforms for {', '.join(mismatched)}")
         else:
             shared = sorted(lang for lang, digests in per_lang.items() if len(digests) > 1)
-            lines.append(f"  {case:<10} PASS  {', '.join(shared) if shared else 'no language on two platforms'}")
+            # A case that ran on only one platform is listed as NOT-COMPARED, never
+            # as a silent or implied PASS.
+            lines.append(f"  {case:<10} PASS  {', '.join(shared)}" if shared
+                         else f"  {case:<10} NOT-COMPARED  no language on two platforms")
     print("\n== cross-platform parity ==")
     print("\n".join(lines))
     print(f"\nsummary: {len(reports)} platform(s), {compared} language comparison(s), "
