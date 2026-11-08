@@ -8,7 +8,7 @@
 //! `***` placeholder — never the raw envelope.
 
 use std::env;
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CStr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,8 +17,10 @@ use libloading::{Library, Symbol};
 use crate::envelope::Envelope;
 
 /// C-ABI signatures (the stable KylinMask C ABI).
-type CreateFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
-type MaskJsonFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
+type CreateFn =
+    unsafe extern "C" fn(*const c_char, usize, *mut i32) -> *mut c_void;
+type MaskJsonFn =
+    unsafe extern "C" fn(*mut c_void, *const c_char, usize, *mut i32) -> *mut c_char;
 type FreeStrFn = unsafe extern "C" fn(*mut c_char);
 type DestroyFn = unsafe extern "C" fn(*mut c_void);
 
@@ -27,8 +29,25 @@ type DestroyFn = unsafe extern "C" fn(*mut c_void);
 const LIB_NAMES: [&str; 4] =
     ["libkylinmask.dylib", "libkylinmask.so", "kylinmask.dll", "libkylinmask.dll"];
 
-/// Resolve the packaged native lib: explicit `KYLINMASK_LIB` wins, else
-/// `<KYLINMASK_DIR>/lib/<name>`.
+/// Platform slot used by the published archives (`lib/<slot>/`).
+fn platform_slot() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some("windows-x64"),
+        ("windows", "aarch64") => Some("windows-arm64"),
+        ("linux", "x86_64") => Some("linux-x64"),
+        ("linux", "aarch64") => Some("linux-arm64"),
+        ("macos", "x86_64") => Some("darwin-x64"),
+        ("macos", "aarch64") => Some("darwin-arm64"),
+        ("ios", "aarch64") => Some("ios-arm64"),
+        ("android", "aarch64") => Some("android-arm64"),
+        ("android", "x86_64") => Some("android-x64"),
+        _ => None,
+    }
+}
+
+/// Resolve the packaged native lib: explicit `KYLINMASK_LIB` wins, else the
+/// platform slot (`lib/<slot>/<name>` or `<slot>/lib/<name>`), else the older
+/// flat `<KYLINMASK_DIR>/lib/<name>` layout.
 fn lib_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(lib) = env::var("KYLINMASK_LIB") {
@@ -38,8 +57,15 @@ fn lib_candidates() -> Vec<PathBuf> {
     }
     if let Ok(dir) = env::var("KYLINMASK_DIR") {
         if !dir.trim().is_empty() {
+            let root = Path::new(&dir);
+            if let Some(slot) = platform_slot() {
+                for name in LIB_NAMES {
+                    out.push(root.join("lib").join(slot).join(name));
+                    out.push(root.join(slot).join("lib").join(name));
+                }
+            }
             for name in LIB_NAMES {
-                out.push(Path::new(&dir).join("lib").join(name));
+                out.push(root.join("lib").join(name));
             }
         }
     }
@@ -89,9 +115,10 @@ impl KmLib {
 
     /// Create an engine from a JSON config. None on config error.
     fn create(&self, json_config: &str) -> Option<*mut c_void> {
-        let cfg = CString::new(json_config).ok()?;
+        let bytes = json_config.as_bytes();
         let f: Symbol<CreateFn> = unsafe { self.lib.get(b"kylinmask_create").ok()? };
-        let ptr = unsafe { f(cfg.as_ptr()) };
+        let mut err: i32 = 0;
+        let ptr = unsafe { f(bytes.as_ptr() as *const c_char, bytes.len(), &mut err) };
         if ptr.is_null() {
             None
         } else {
@@ -102,9 +129,10 @@ impl KmLib {
     /// Structured (key-based) masking of a JSON string. None when the engine
     /// has no structured config (unsupported) or the input is invalid JSON.
     fn mask_json(&self, engine: *mut c_void, json: &str) -> Option<String> {
-        let input = CString::new(json).ok()?;
+        let bytes = json.as_bytes();
         let f: Symbol<MaskJsonFn> = unsafe { self.lib.get(b"kylinmask_mask_json").ok()? };
-        let out = unsafe { f(engine, input.as_ptr()) };
+        let mut err: i32 = 0;
+        let out = unsafe { f(engine, bytes.as_ptr() as *const c_char, bytes.len(), &mut err) };
         if out.is_null() {
             return None;
         }
