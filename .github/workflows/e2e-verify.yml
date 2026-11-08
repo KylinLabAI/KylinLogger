@@ -1,0 +1,349 @@
+# e2e-verify.yml — DISPATCHABLE cross-language E2E verification (plan §9.3)
+#
+# WHY THIS FILE EXISTS
+# ci.yml / release.yml are tag-driven: every job is guarded on a `v*-rc*` tag and
+# the run publishes to KylinArtifacts, so an off-tag dispatch is a no-op. Before
+# this file the E2E grid (plan R-14) could not be triggered for verification
+# alone — and no GitHub run of ci.yml/release.yml had ever produced a result.
+# This workflow makes the hosted runners the verification path: it checks out the
+# dispatched ref, builds the core slice ON the runner, and calls the ONE harness
+# entry point `test/e2e/run-core.sh`. Like ci.yml it never inlines a
+# per-language command: the comparator owns case selection, artifact resolution
+# and every SKIP reason.
+#
+# WHAT IT COVERS (§9.1 rows 3-4 and the desktop columns)
+#   e2e-desktop  mac-x64 / mac-arm64 / linux-x64 / win-x64. mac-arm64 had NO
+#                runner anywhere (the Woodpecker macOS agent is Intel); mac-x64
+#                had no hosted run. These rows are the only executable path for
+#                those two columns.
+#   e2e-parity   all four reports fed to `run-core.sh --parity` — one language
+#                must emit ONE digest per parity case on every OS.
+#   ios-slices   the ios-arm64 core slice + XCFramework on macOS, architecture
+#                asserted with `file`/`lipo` (no Apple toolchain exists on the
+#                dev host).
+#   e2e-android  android-x64 on an x86_64 emulator (API 35) via
+#                KYLIN_E2E_PLATFORM. The mask cases report SKIP: the published
+#                KylinMask package has no android-x64 slot — a hard limit, see
+#                test/e2e/baseline.md.
+#
+# HARD LIMITS this workflow CANNOT cover
+#   ohos-arm64   needs a HarmonyOS device or emulator image (self-hosted runner),
+#                otherwise the cell stays open.
+#   iOS samples  ios-sim-x64 / ios-sim-arm64 are BUILD_STAGE_ONLY in
+#                scripts/build.py and absent from PRODUCIBLE_SLUGS, so no
+#                simulator-linked sample can be built; the device slice and its
+#                XCFramework are the furthest the current build can go.
+name: E2E verification (dispatchable)
+
+on:
+  workflow_dispatch:
+    inputs:
+      REF:
+        description: 'Branch, tag or SHA to verify'
+        required: false
+        default: 'master'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-verify-${{ github.event.inputs.REF }}
+  cancel-in-progress: true
+
+env:
+  SCRIPT: scripts/build.py
+
+jobs:
+  # ------------------------------------------------------------------
+  # Desktop grid — one row per platform, ONE entry point. The report is the
+  # measured evidence: a case is PASS only when the sample asserted it; a
+  # missing toolchain SKIPs with its name in `detail`.
+  # ------------------------------------------------------------------
+  e2e-desktop:
+    name: E2E desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # `build_slug` is the build.py target slug; `platform` is the harness
+          # slug used by the sample manifests and the report name.
+          - os: ubuntu-latest
+            build_slug: linux-x64
+            platform: linux-x64
+          # `macos-15-intel` is the current x64 macOS image. `macos-13` was
+          # retired (macOS 14 images followed on 2026-11-02), and bare
+          # `macos-15`/`macos-latest` are arm64-only.
+          - os: macos-15-intel
+            build_slug: darwin-x64
+            platform: mac-x64
+          - os: macos-latest
+            build_slug: darwin-arm64
+            platform: mac-arm64
+          - os: windows-latest
+            build_slug: windows-x64
+            platform: win-x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.REF }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - name: Install the C toolchain (cpp + go samples)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -y && sudo apt-get install -y cmake g++
+      - name: Provision kotlinc (the kotlin sample's toolchain)
+        # The kotlin sample is a JVM facade over the java binding and needs
+        # `kotlinc`; no runner image ships it. One pinned download keeps the
+        # compiler version identical on every row instead of drifting per image.
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip" \
+            -o "${RUNNER_TEMP}/kotlinc.zip"
+          # zipfile, not `unzip`: Git Bash on the Windows image has no unzip.
+          python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+            "${RUNNER_TEMP}/kotlinc.zip" "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/kotlinc/bin" >> "${GITHUB_PATH}"
+        env:
+          KOTLIN_VERSION: '2.2.20'
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: build/.cache
+          key: build-cache-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/package-lock.json', '**/go.sum', '**/wrappers/dart/pubspec.lock') }}
+          restore-keys: build-cache-${{ runner.os }}-
+      - name: Build the core slice for this row (script-owned)
+        # Host-native target, so no --allow-cross; `--lang rust` is the core
+        # slice every desktop sample loads through the C ABI.
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" build --lang rust --platform "${{ matrix.build_slug }}" --strict
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Outside build/ so it never pollutes the deliverable staging root.
+        # KylinArtifacts is a PRIVATE repo, so the default GITHUB_TOKEN (scoped
+        # to this repo) cannot read it - GH_CI_PUBLIC_TOKEN is the cross-repo
+        # PAT the release jobs already use.
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+          ref: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          token: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          path: .ci/KylinArtifacts
+      - name: Provision KylinMask (best-effort; XL-RED-01/02 need the package)
+        # Best-effort by design: when the package cannot be materialized the
+        # sink stays FAIL-CLOSED (values '***') and each mask case SKIPs with a
+        # reason — never raw, never a silent PASS. Note that the current
+        # package also ships no configs/profiles/logger-v1.json, so even a
+        # successful pull leaves the masked cases SKIP: that is a packaging
+        # defect (baseline "What a hosted pipeline cannot cover"), not a
+        # runner limitation.
+        shell: bash
+        run: |
+          set -uo pipefail
+          tooling="${GITHUB_WORKSPACE}/.ci/KylinArtifacts"
+          if [ ! -f "${tooling}/scripts/kyart.py" ]; then
+            echo "::warning::KylinArtifacts tooling unavailable - redaction stays FAIL-CLOSED (values '***')"
+            exit 0
+          fi
+          if ! "$PYBIN" scripts/pull-kylinmask.py --kylinartifacts-dir "$tooling" > "${RUNNER_TEMP}/kylinmask.out" 2>&1; then
+            echo "::warning::KylinMask pull failed - redaction stays FAIL-CLOSED (values '***')"
+            exit 0
+          fi
+          # The script prints shell `export NAME=...` lines; the env file wants
+          # bare `NAME=...`, so the prefix is stripped (a literal `export`
+          # variable would never be seen by the later steps).
+          grep -E '^export KYLINMASK_' "${RUNNER_TEMP}/kylinmask.out" | sed 's/^export //' >> "$GITHUB_ENV" || true
+        env:
+          # `python` exists on every runner image after setup-python; `python3`
+          # has no shim on Windows.
+          PYBIN: python
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      - name: Run the E2E core suite (single harness entry point)
+        shell: bash
+        run: test/e2e/run-core.sh --report "${RUNNER_TEMP}/e2e-report-${{ matrix.platform }}.json"
+      - name: Upload the E2E report (input of the parity gate)
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-${{ matrix.platform }}
+          path: ${{ runner.temp }}/e2e-report-${{ matrix.platform }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Cross-platform parity — the same language must emit ONE digest per parity
+  # case on every OS (plan R-14 / SSoT §6). The comparison lives in
+  # test/e2e/lib/runner.py --parity; this job only assembles its input.
+  # ------------------------------------------------------------------
+  e2e-parity:
+    name: E2E cross-platform parity
+    needs: e2e-desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.REF }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-report-*
+          merge-multiple: true
+          path: e2e-reports
+      - name: Compare parity digests across platforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(e2e-reports/*.json)
+          if [ "${#files[@]}" -lt 2 ]; then
+            echo "::error::fewer than two platform reports (${#files[@]}) — parity cannot be judged"
+            exit 1
+          fi
+          test/e2e/run-core.sh --parity "${files[@]}"
+
+  # ------------------------------------------------------------------
+  # iOS slices — the only macOS-only deliverable that cannot be produced on
+  # the Windows dev host. `build.py` owns the slice; the XCFramework is
+  # assembled here because `package` can never stage a bundle DIRECTORY
+  # (scripts/build.py ZIP_EXTS note).
+  # ------------------------------------------------------------------
+  ios-slices:
+    name: iOS slices + XCFramework (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.REF }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: build/.cache
+          key: build-cache-ios-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: build-cache-ios-
+      - name: Build the ios-arm64 slice (script-owned)
+        # ios-arm64 is not the macOS host's native target, so --allow-cross is
+        # explicit (ScriptContract §3.2).
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" build --lang rust --platform ios-arm64 --allow-cross --strict
+      - name: Assert the slice and assemble the XCFramework
+        shell: bash
+        run: |
+          set -euo pipefail
+          lib="build/ios-arm64/release/lib/libkylinlogger.a"
+          test -f "$lib" || { echo "::error::$lib missing — build.py did not stage the staticlib"; exit 1; }
+          arch="$(lipo -info "$lib")"
+          echo "$arch"
+          case "$arch" in
+            *arm64*) : ;;
+            *) echo "::error::ios-arm64 slice is not an arm64 archive: $arch"; exit 1 ;;
+          esac
+          # Device slice only: ios-sim-* are BUILD_STAGE_ONLY in build.py.
+          mkdir -p build/xcframework
+          xcodebuild -create-xcframework \
+            -library "$lib" \
+            -headers include \
+            -output build/xcframework/KylinLogger.xcframework
+      - name: Upload the XCFramework
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-ios-xcframework
+          path: build/xcframework/KylinLogger.xcframework
+          retention-days: 7
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Android x86_64 emulator — the android-x64 column had NO pipeline at all
+  # (every Android run so far was a manual local emulator). KYLIN_E2E_PLATFORM
+  # points the harness at the device; the samples build their own core with the
+  # NDK, so no artifact download is needed (`core: "self"`). `dart` SKIPs on
+  # this image (no Flutter); `cpp`, `rust` and `kotlin` execute.
+  #
+  # MASK LIMIT (expected, not a bug): the published KylinMask v0.1.0-rc4
+  # package ships android-arm64 but NOT android-x64, so XL-RED-01/02 SKIP with
+  # a reason and the row still exits 0 with zero FAIL (FAIL always exits 1).
+  # ------------------------------------------------------------------
+  e2e-android:
+    name: E2E android-x64 (x86_64 emulator)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.REF }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Provision kotlinc (the kotlin android sample's toolchain)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip" \
+            -o "${RUNNER_TEMP}/kotlinc.zip"
+          # zipfile, not `unzip`: Git Bash on the Windows image has no unzip.
+          python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+            "${RUNNER_TEMP}/kotlinc.zip" "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/kotlinc/bin" >> "${GITHUB_PATH}"
+        env:
+          KOTLIN_VERSION: '2.2.20'
+      - name: Enable KVM group permissions (hardware-accelerated emulator)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Boot the emulator and run the android-x64 grid
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          disable-animations: true
+          emulator-options: >-
+            -no-snapshot -no-window -gpu swiftshader_indirect -noaudio
+            -no-boot-anim -camera-back none
+          script: |
+            set -eu
+            KYLIN_E2E_PLATFORM=android-x64 test/e2e/run-core.sh \
+              --report "${RUNNER_TEMP}/e2e-report-android-x64.json"
+      - name: Upload the E2E report
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-android-x64
+          path: ${{ runner.temp }}/e2e-report-android-x64.json
+          retention-days: 7
+          if-no-files-found: error

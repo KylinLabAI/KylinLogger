@@ -115,9 +115,17 @@ jobs:
         shell: bash
         run: |
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-            "https://github.com/${KYLINARTIFACTS_REPO}.git" "${RUNNER_TEMP}/KylinArtifacts"
+          # KylinArtifacts is a PRIVATE repo: the job-scoped GITHUB_TOKEN cannot
+          # read it, so the cross-repo PAT is used. Best-effort — without the
+          # tooling the mask sink stays FAIL-CLOSED instead of failing the row.
+          if ! git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+              "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+              "${RUNNER_TEMP}/KylinArtifacts"; then
+            echo "::warning::KylinArtifacts tooling unavailable — redaction stays FAIL-CLOSED (values '***')"
+            exit 0
+          fi
         env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
       - name: Consume KylinMask (canonical kyart flow)
@@ -148,8 +156,9 @@ jobs:
   # reports one reasoned SKIP per case (and `--strict` turns every SKIP fatal),
   # so a missing toolchain can never masquerade as PASS.
   #
-  # `macos-13` is the Intel image: `macos-latest` is arm64-only, so mac-x64 was
-  # never exercised before Phase 1 (plan §5.1).
+  # `macos-15-intel` is the current x64 macOS image: `macos-latest` is
+  # arm64-only, so mac-x64 was never exercised before Phase 1 (plan §5.1).
+  # (`macos-13` was retired; macOS 14 images retired on 2026-11-02.)
   # ------------------------------------------------------------------
   e2e-core:
     name: E2E core gate (${{ matrix.platform }})
@@ -165,7 +174,7 @@ jobs:
           - os: ubuntu-latest
             artifact: linux-x64
             platform: linux-x64
-          - os: macos-13
+          - os: macos-15-intel
             artifact: darwin-x64
             platform: mac-x64
           - os: macos-latest
@@ -207,12 +216,24 @@ jobs:
         run: |
           set -euo pipefail
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-            "https://github.com/${KYLINARTIFACTS_REPO}.git" "${RUNNER_TEMP}/KylinArtifacts"
-          python3 scripts/pull-kylinmask.py > "${RUNNER_TEMP}/kylinmask.out" 2>&1 || \
+          # KylinArtifacts is PRIVATE — the job-scoped GITHUB_TOKEN cannot read
+          # it, so the cross-repo PAT is used (GitHub masks it in the log).
+          if ! git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+              "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+              "${RUNNER_TEMP}/KylinArtifacts"; then
+            echo "::warning::KylinArtifacts tooling unavailable — redaction stays FAIL-CLOSED (values '***')"
+            exit 0
+          fi
+          if ! python3 scripts/pull-kylinmask.py > "${RUNNER_TEMP}/kylinmask.out" 2>&1; then
             echo "::warning::KylinMask pull failed — redaction stays FAIL-CLOSED (values '***')"
-          grep -E '^export KYLINMASK_' "${RUNNER_TEMP}/kylinmask.out" >> "$GITHUB_ENV" || true
+            exit 0
+          fi
+          # `pull-kylinmask.py` prints shell `export NAME=...` lines; the env
+          # file needs bare `NAME=...` (an `export`-prefixed line is rejected by
+          # the runner and the variable would never reach the harness).
+          grep -E '^export KYLINMASK_' "${RUNNER_TEMP}/kylinmask.out" | sed 's/^export //' >> "$GITHUB_ENV" || true
         env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
       - name: Run E2E core suite
