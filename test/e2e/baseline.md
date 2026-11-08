@@ -61,21 +61,22 @@ per-platform sample sets land in Phase 1); **BLOCKED** = prerequisite missing
 (core slice / SDK / toolchain); **N/A** = the language cannot consume this SDK
 on that platform; **UM** = not measured (no sample yet, planned for the named
 phase); **ARTIFACT** = the core slice was built and its architecture verified, but
-no sample ran on that platform.
+no sample ran on that platform; **SKIP** = a sample manifest covers the host but
+its toolchain is absent there, so every case SKIPs with the missing tool named.
 
 | Language | win-x64 | win-arm64 | mac-x64 | mac-arm64 | linux-x64 | linux-arm64 | ios-arm64 | android-arm64 | ohos-arm64 |
 |---|---|---|---|---|---|---|---|---|---|
-| cpp | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
-| rust | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
-| python | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
-| go | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
-| node/ts | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
+| cpp | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
+| rust | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | ARTIFACT (P3) | ARTIFACT (P4) |
+| python | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
+| go | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
+| node/ts | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
 | js-lite | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) | BLOCKED (P2) |
 | arkts | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | ARTIFACT (P4) |
-| dart | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | BLOCKED (P3) | ARTIFACT (P4) |
-| java | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | N/A | N/A |
-| kotlin | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | N/A | BLOCKED (P3) | N/A |
-| swift | **PASS** | N/A | PENDING CI | PENDING CI | PENDING CI | N/A | ARTIFACT (P3) | N/A | N/A |
+| dart | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | ARTIFACT (P3) | BLOCKED (P3) | ARTIFACT (P4) |
+| java | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | N/A | N/A |
+| kotlin | **PASS** | N/A | PENDING CI | PENDING CI | **PASS** | N/A | N/A | BLOCKED (P3) | N/A |
+| swift | **PASS** | N/A | PENDING CI | PENDING CI | **SKIP** | N/A | ARTIFACT (P3) | N/A | N/A |
 
 Per-cell evidence for the measured `win-x64` row — one report, nine manifests:
 
@@ -93,8 +94,10 @@ Per-cell evidence for the measured `win-x64` row — one report, nine manifests:
 
 Cells in other columns are not marked PASS by assumption:
 
-- `PENDING CI`: `run-core.sh` on the corresponding runner; the samples for
-  macOS/Linux are Phase 1 work (`sampleMac*` / `sampleLinux*`).
+- `PENDING CI`: `run-core.sh` on the corresponding runner; macOS samples are
+  still Phase 1 work. `linux-x64` was measured locally in WSL2 (see the last
+  section); only `swift` is still SKIP there because the WSL image has no
+  `swiftc`.
 - If a host has no sample manifest, the runner emits one SKIP per catalog case
   with the reason `no sample manifest for platform <host>` (exit 0; `--strict`
   exits 1). It never reports an empty result set as success.
@@ -246,4 +249,39 @@ because the Windows host row excludes iOS.
   the plan's ohpm packaging.
 - Residual: `hdc list targets` → `[Empty]` — no HarmonyOS device/emulator, so the
   ArkTS sample run is device-bound.
+
+## linux-x64 grid (measured 2026-11-08, WSL2)
+
+The `linux-x64` column was measured with the same runner and the same nine
+manifests; only the host changed.
+
+| Item | Value |
+|---|---|
+| Host | WSL2 `Ubuntu 26.04 LTS`, kernel `6.18.33.1-microsoft-standard-WSL2`, `linux-x64` |
+| Core artifact | built in WSL from `core/Cargo.toml` (`cargo build --release`), staged as `lib/linux/x64/libkylinlogger.so` (ELF 64-bit x86-64, ~832 KB) |
+| Toolchains | cargo/rustc 1.98.1, python 3.14.4, node 22.22.2, dart 3.13.2, java 21.0.12.1, go 1.27.1, g++ 15, cmake 4.2.3; `kotlinc` = Kotlin 2.4.21 `kotlin-compiler.jar` driven by the Linux JDK; `swiftc` absent |
+| Command | `python3 test/e2e/lib/runner.py --artifact-dir <staged dir> --report <temp>/report-linux-x64.json` |
+| KylinMask | absent — the same four mask cases SKIP as on Windows |
+
+Result: `9 sample(s), 198 result(s), 135 PASS, 0 FAIL, 63 SKIP` (exit 0).
+Per language that is 17 PASS / 5 SKIP for dart, go, java, kotlin, node and
+python; 16 PASS / 6 SKIP for cpp and rust; `swift` SKIPs all 21 real cases with
+`missing toolchain: swiftc` (its only PASS is the synthesized `XL-PAR-01`).
+
+Two cells are narrower than the Windows row, recorded per case rather than
+folded into a PASS: `rust` and `cpp` SKIP `XL-DEV-02` with
+`hostname unavailable on this host` — those two samples only implement the
+raw-hostname probe where the OS exposes it.
+
+Reproduction notes for a Windows host:
+
+- `run-core.sh` must be executed with LF endings; a stale CRLF checkout of a
+  long-lived Windows worktree fails in bash before the runner starts
+  (`git checkout -- test/e2e/run-core.sh` refreshes it). The committed blob is
+  LF — `.gitattributes` pins `*.sh text eol=lf` — so CI clones are unaffected.
+- The WSL image ships `python3`, not `python`; the Kotlin sample's build/run
+  helper invokes `python`, so a `python → python3` shim on `PATH` is required
+  (as is a `kotlinc` shim if the Kotlin install is the Windows one).
+- Build the core inside WSL (`cargo build --release` in `core/`); a Windows
+  `linux-x64` cross-build needs a Linux linker and is not what was measured.
 
