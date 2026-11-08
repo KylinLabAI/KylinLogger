@@ -1,0 +1,15 @@
+[package]
+name = "sample-android-rust-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The case logic is platform-agnostic and lives with the desktop Rust sample;
+# this crate only retargets it at the NDK. One source of truth, no copy.
+[[bin]]
+name = "sample-android-rust-test"
+path = "../sampleWinRustTest/src/main.rs"
+
+[dependencies]
+kylinlogger = { path = "../../../../wrappers/rust" }
+serde_json = "1"

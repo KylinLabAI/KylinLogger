@@ -84,7 +84,11 @@ private fun readLines(dir: Path): List<String> {
 }
 
 private fun allText(dir: Path): String = buildString {
-    for (file in logFiles(dir.toString())) append(Files.readString(file, StandardCharsets.UTF_8)).append('\n')
+    // readAllBytes + String is the portable form: Android has no
+    // Files.readString(Path, Charset) overload.
+    for (file in logFiles(dir.toString())) {
+        append(String(Files.readAllBytes(file), StandardCharsets.UTF_8)).append('\n')
+    }
 }
 
 private fun envelope(line: String): Boolean = ENVELOPE.all { line.contains("\"$it\":") }
@@ -303,8 +307,17 @@ fun main(args: Array<String>) {
     }
 
     runCase("XL-DEV-02") {
-        val hostname = InetAddress.getLocalHost().hostName
-        if (hostname.isNullOrBlank() || hostname.length < 3) {
+        val hostname = try {
+            InetAddress.getLocalHost().hostName
+        } catch (exc: Exception) {
+            // An Android app has no resolvable host name in every configuration,
+            // so an unreadable host is a SKIP there — elsewhere it stays a FAIL.
+            if (platform.startsWith("android")) {
+                return@runCase Outcome("SKIP", "hostname unavailable on Android: $exc")
+            }
+            throw exc
+        }
+        if (hostname.isBlank() || hostname.length < 3) {
             return@runCase Outcome("SKIP", "hostname unavailable")
         }
         val dir = newDir("dev02")

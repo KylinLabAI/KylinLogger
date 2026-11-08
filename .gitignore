@@ -22,6 +22,11 @@ docs/production
 # the multi-root defect this contract forbids.
 /build/
 
+# E2E sample scratch: each sample stages its own toolchain output under a local
+# build/ (core cargo tree, Flutter project, staged APK/dex). Same rule as the
+# root artifact dir — generated, never committed.
+/test/e2e/samples/**/build/
+
 # Python (the build script + wrapper helpers)
 __pycache__/
 *.pyc

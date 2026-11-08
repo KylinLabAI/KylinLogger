@@ -12,16 +12,22 @@ management. All behavior lives in [`../core`](../core) and is reached through
 | [`rust/`](rust/) | thin FFI crate (`libloading`; runtime binary load) | ✅ verified |
 | [`ts/`](ts/) | `koffi` (Node FFI, no compile) | ✅ verified |
 | [`dart/`](dart/) | `dart:ffi` | ✅ verified |
-| [`java/`](java/) | `java.lang.foreign` (FFM, JDK 21 preview) | ✅ verified |
+| [`java/`](java/) | `java.lang.foreign` (FFM, JDK 21) on desktop; JNI backend (`src/android`) on Android, where FFM does not exist | ✅ verified (`sampleWinJavaTest`, `sampleAndroidKotlinTest`) |
 | [`cpp/`](cpp/) | header-only RAII + direct link to the C ABI | ✅ verified (`sampleWinCppTest`) |
 | [`go/`](go/) | `cgo` | ✅ verified (`sampleWinGoTest`) |
-| [`kotlin/`](kotlin/) | Kotlin/JVM facade over the Java wrapper | ✅ verified (`sampleWinKotlinTest`) |
+| [`kotlin/`](kotlin/) | Kotlin/JVM facade over the Java wrapper (FFM on desktop, JNI on Android) | ✅ verified (`sampleWinKotlinTest`, `sampleAndroidKotlinTest`) |
 | [`swift/`](swift/) | C interop (SwiftPM `KylinLoggerC` module) | ✅ verified (`sampleWinSwiftTest`) |
 | [`arkts/`](arkts/) | NAPI bridge + ArkTS facade, packaged as an `.har` | 📦 HAR build verified; runtime pending a HarmonyOS device |
 | [`jslite/`](jslite/) | — | **blocked**: needs a WASM core build (see its README) |
 
 > Directory names follow the repo's legacy naming: `ts` ≡ standard `wrappers/node`,
 > `jslite` ≡ standard `wrappers/js-lite`.
+
+`wrappers/java` carries a second source set, `src/android`, for the JVM host
+without FFM (`java.lang.foreign` does not exist on Android): same FQCN and public
+API as the FFM backend, backed by a C++ JNI shim over the same C ABI. The desktop
+package still compiles `src/main` only; `test/e2e/samples/sampleAndroidKotlinTest`
+compiles the Android set with `javac`/`d8` and runs the Kotlin facade unchanged.
 
 ## Rules
 

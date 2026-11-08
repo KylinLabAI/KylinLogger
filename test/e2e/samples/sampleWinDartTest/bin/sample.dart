@@ -29,8 +29,16 @@ const redFields = <String, Object?>{
   'ok': 42,
 };
 
-final platform = Platform.environment['KYLIN_E2E_PLATFORM'] ?? 'win-x64';
-final runDir = Platform.environment['KYLIN_E2E_RUN_DIR'] ??
+/// Environment the sample observes. Desktop hosts read the process environment;
+/// the Android Flutter shell injects the values its launch intent carried.
+Map<String, String> e2eEnvironment = Platform.environment;
+
+/// Where one result line goes. A desktop console reads stdout; the Android
+/// Flutter shell repoints this at logcat, the only console an app has.
+void Function(String line) emitLine = stdout.writeln;
+
+final platform = e2eEnvironment['KYLIN_E2E_PLATFORM'] ?? 'win-x64';
+final runDir = e2eEnvironment['KYLIN_E2E_RUN_DIR'] ??
     Directory.systemTemp.createTempSync('kylinlogger-e2e-dart-').path;
 const special = {'XL-ROT-02', 'XL-TST-01', 'XL-BST-01', 'XL-RED-03'};
 
@@ -39,7 +47,7 @@ void emit(String caseId, String status, String detail, [Object? evidence]) {
     'case': caseId, 'lang': 'dart', 'platform': platform, 'status': status, 'detail': detail,
   };
   if (evidence != null) payload['evidence'] = evidence;
-  stdout.writeln(jsonEncode(payload));
+  emitLine(jsonEncode(payload));
 }
 
 String newDir(String name) {
@@ -304,18 +312,34 @@ void main(List<String> args) {
     'XL-QUE-01': () {
       final dir = newDir('que01');
       final logger = init(service: service, level: 'info', dest: 'file', logDir: dir);
+      // Capacity is fixed at 1024 and the drain worker runs concurrently, so a
+      // burst can finish without ever overflowing. Escalate until the bounded
+      // queue reports a drop (the property under test), inside the same 10 s
+      // budget the case allows.
       const burst = 5000;
       final watch = Stopwatch()..start();
-      for (var index = 0; index < burst; index += 1) {
-        logger.info('app', 'burst $index');
+      var sent = 0;
+      var attempts = 0;
+      var dropped = 0;
+      while (dropped == 0 && watch.elapsedMilliseconds < 8000) {
+        for (var index = 0; index < burst; index += 1) {
+          logger.info('app', 'burst ${sent + index}');
+        }
+        sent += burst;
+        attempts += 1;
+        logger.flush();
+        dropped = logger.queueDropped();
       }
       final elapsed = watch.elapsedMilliseconds / 1000.0;
-      logger.flush();
-      final dropped = logger.queueDropped();
       logger.close();
       final lines = readLines(dir);
-      final ok = dropped > 0 && elapsed < 10 && lines.isNotEmpty;
-      return [ok ? 'PASS' : 'FAIL', 'dropped=$dropped in ${elapsed.toStringAsFixed(3)}s lines=${lines.length}'];
+      // Every record is either written or counted as dropped: no silent loss.
+      final ok = dropped > 0 && elapsed < 10 && lines.length + dropped == sent;
+      return [
+        ok ? 'PASS' : 'FAIL',
+        'dropped=$dropped of $sent in ${elapsed.toStringAsFixed(3)}s '
+            'after $attempts burst(s), lines=${lines.length}',
+      ];
     },
     'XL-QUE-02': () {
       final dir = newDir('que02');
@@ -342,7 +366,7 @@ void main(List<String> args) {
       return [ok ? 'PASS' : 'FAIL', 'files=$files'];
     },
     'XL-ROT-02': () {
-      final root = Platform.environment['KYLIN_LOG_DIR'] ?? '';
+      final root = e2eEnvironment['KYLIN_LOG_DIR'] ?? '';
       final logger = init(service: service, level: 'info', dest: 'file');
       logger.info('app', 'custom dir');
       logger.flush();
@@ -351,7 +375,7 @@ void main(List<String> args) {
     },
     'XL-TST-01': () {
       final explicit = newDir('tst01-explicit');
-      final runId = Platform.environment['KYLIN_TEST_RUN_ID'] ?? 'e2e-dart';
+      final runId = e2eEnvironment['KYLIN_TEST_RUN_ID'] ?? 'e2e-dart';
       final testRoot = Directory('${Directory.systemTemp.path}/kylinlogger/$runId');
       // Only this sample's own run-id subtree counts: a shared temp root would let
       // another sample's earlier output satisfy the assertion.
@@ -366,7 +390,7 @@ void main(List<String> args) {
         'redirected=$redirected explicit_files=$real'];
     },
     'XL-BST-01': () {
-      final root = Platform.environment['KYLIN_LOG_DIR'] ?? '';
+      final root = e2eEnvironment['KYLIN_LOG_DIR'] ?? '';
       final logger = init(service: service);
       logger.info('app', 'bootstrap info');
       logger.error('app', 'boom', {'code': 500});
