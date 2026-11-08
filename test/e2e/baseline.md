@@ -578,10 +578,27 @@ Each row uploads its JSON report as a workflow artifact, so a PASS in the
 report is traceable to the run that produced it — the same rule this file has
 followed since Phase 0.
 
+**Dispatch evidence (2026-11-08).** `gh workflow run e2e-verify.yml -f REF=master`
+was accepted and created
+[run 42462916160](https://github.com/KylinLabAI/KylinLogger/actions/runs/42462916160).
+The workflow parsed, all six jobs were scheduled (`macos-15-intel` and
+`macos-latest` both resolved — the only notes were a queue-time hint and the
+`ubuntu-latest` → 26 migration notice), and `e2e-parity` queued behind them.
+**No job executed.** Every job returned:
+
+> The job was not started because recent account payments have failed or your
+> spending limit needs to be increased.
+
+`KylinLabAI/KylinLogger` is a **private** repository, so hosted runners draw on
+the account's paid minutes. Until that billing block is cleared, a dispatch
+proves *triggerability* only; the row results above will appear with no YAML
+change once it is.
+
 ### What a hosted pipeline cannot cover (stated plainly)
 
 | Item | Why it stays out of reach | Class |
 |---|---|---|
+| **every hosted row above** | `KylinLabAI/KylinLogger` is a **private** repo whose GitHub account is billing-blocked: run `42462916160` scheduled all six jobs and started none. A dispatched run can prove triggerability, never a measured row, until the payment method / spending limit is cleared. | **account** |
 | §9.1 row 4 (OHOS samples) | `ohos-arm64` needs a HarmonyOS device or emulator image; hosted runners have neither (`hdc list targets` is `[Empty]` on the dev host). Needs a **self-hosted HarmonyOS runner**; otherwise the row stays open. | infrastructure |
 | §9.1 row 3 (iOS **samples**) | `ios-sim-x64` / `ios-sim-arm64` are `BUILD_STAGE_ONLY` in `scripts/build.py` and absent from `PRODUCIBLE_SLUGS`, so no simulator-linked sample can be built. The device slice and its XCFramework are the furthest the current build goes. | code gap — not host capability |
 | `android-x64` mask cases | the published KylinMask `v0.1.0-rc4` package ships `android-arm64` but **no `android-x64`** slot. On the x86_64 emulator `XL-RED-01/02` SKIP. A future package release that adds the slot **and** ships `logger-v1` flips them to PASS; until both exist the workflow cannot set `KYLINMASK_PROFILE` to anything real. | package gap |
