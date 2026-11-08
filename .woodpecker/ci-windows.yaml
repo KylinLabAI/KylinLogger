@@ -106,6 +106,12 @@ steps:
       - wsl --cd "%CD%" bash -lc "python3 %SCRIPT% build --platform linux-x64 --lang rust --version %TAG% --allow-cross --strict"
       - wsl --cd "%CD%" bash -lc "python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
       - dir build\dist
+      # ── Cross-language E2E matrix (plan R-14): ONE entry — the cmd twin of
+      # run-core.sh, so both CI systems call the same comparator. Missing toolchains
+      # SKIP with a reason (never a PASS); a failing case fails this step. The report
+      # feeds the hub's cross-platform parity gate.
+      - call test\e2e\run-core.cmd --report build\e2e\win-x64.json
+      - dir build\e2e
       # Bridge push. The UNC prefix is assembled from a variable ON PURPOSE — the rewrite
       # happens BEFORE YAML parsing, inside the pipeline builder, not in this step's shell:
       # builder.go applies `metadata.EnvVarSubst` to the RAW file text (comments included),
@@ -138,6 +144,10 @@ steps:
       - cmd /c "if exist %SDIR% rmdir /s /q %SDIR% & exit /b 0"
       - cmd /c "if not exist %DEST% mkdir %DEST% & exit /b 0"
       - cmd /c "robocopy build\dist %DEST% /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
+      # the E2E report rides the same bridge push; the hub compares it with the
+      # macOS one before anything is published
+      - cmd /c "if not exist %SDIR%\e2e mkdir %SDIR%\e2e & exit /b 0"
+      - cmd /c "robocopy build\e2e %SDIR%\e2e /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
       # provenance stamp the hub verifies before it copies anything. Redirection comes FIRST
       # so the value carries no trailing space; the first line truncates, the rest append.
       - cmd /c "if not exist %META% mkdir %META% & exit /b 0"

@@ -229,7 +229,51 @@ jobs:
               *.zip)          unzip -q "$asset" -d assets ;;
             esac
           done
-          test/e2e/run-core.sh
+          test/e2e/run-core.sh --report "${RUNNER_TEMP}/e2e-report-${{ matrix.platform }}.json"
+      - name: Upload the E2E report (input of the parity gate)
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-${{ matrix.platform }}
+          path: ${{ runner.temp }}/e2e-report-${{ matrix.platform }}.json
+          retention-days: 1
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Cross-platform parity — the same language must emit ONE digest per parity
+  # case on every OS (plan R-14 / SSoT §6). The per-row matrix already compares
+  # languages inside a platform; this job compares the rows, so an OS-specific
+  # difference in envelope/level-gate/redaction output also fails.
+  # Like every other E2E step it is a single call to `test/e2e/run-core.sh`; the
+  # comparison itself lives in `test/e2e/lib/runner.py --parity`.
+  # ------------------------------------------------------------------
+  e2e-parity:
+    name: E2E cross-platform parity
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    needs: e2e-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-report-*
+          merge-multiple: true
+          path: e2e-reports
+      - name: Compare parity digests across platforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(e2e-reports/*.json)
+          if [ "${#files[@]}" -lt 2 ]; then
+            echo "::error::fewer than two platform reports (${#files[@]}) — parity cannot be judged"
+            exit 1
+          fi
+          test/e2e/run-core.sh --parity "${files[@]}"
 
   # ------------------------------------------------------------------
   # Test packages — release-shaped build per platform. Each `-<language>-any`

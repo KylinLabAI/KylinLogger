@@ -128,6 +128,20 @@ steps:
       - cp -r "$BRIDGE/macos/dist/." build/dist/
       - cp -r "$BRIDGE/windows/dist/." build/dist/
       - ls -l build/dist/
+      # ── Cross-platform parity gate (plan R-14): each builder pushed the report of
+      # the same suite. One language must produce ONE digest per parity case on both
+      # OSes. A missing report is fatal, so the gate can never pass vacuously.
+      - |
+        for d in macos windows; do
+          if [ -z "$(ls -A "$BRIDGE/$d/e2e" 2>/dev/null)" ]; then
+            echo "ERROR: $BRIDGE/$d/e2e has no E2E report - the $d builder did not run the suite"
+            exit 1
+          fi
+        done
+      - mkdir -p build/e2e
+      - cp "$BRIDGE/macos/e2e/"*.json build/e2e/
+      - cp "$BRIDGE/windows/e2e/"*.json build/e2e/
+      - test/e2e/run-core.sh --parity build/e2e/*.json
       # KylinArtifacts tooling (kyart.py) — cloned outside the worktree. The script resolves
       # the CLI from $KYLINARTIFACTS_DIR/scripts/kyart.py and HARD-FAILS when it is absent.
       # Idempotent: /tmp survives between workflows on the local backend, so a stale checkout
