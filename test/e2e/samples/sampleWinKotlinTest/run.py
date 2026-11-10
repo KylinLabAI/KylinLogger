@@ -6,6 +6,7 @@ in a second output dir and the Kotlin stdlib has to be on the classpath. The
 stdlib jar is located from the installed `kotlinc` (never a hardcoded path).
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,9 +20,25 @@ def _kotlin_stdlib() -> Path:
     if not kotlinc:
         print("missing toolchain: kotlinc", file=sys.stderr)
         raise SystemExit(1)
-    jar = Path(kotlinc).resolve().parent.parent / "lib" / "kotlin-stdlib.jar"
+    # `kotlinc` on PATH may be a wrapper script that execs the real distribution
+    # binary (e.g. a JetBrains IDE plugin copy, or a symlink). Follow it so we
+    # resolve the real KOTLIN_HOME/lib, not the wrapper's parent directory.
+    target = Path(kotlinc).resolve()
+    if target.is_file() and not target.is_symlink():
+        try:
+            text = target.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            text = ""
+        m = re.search(r'exec\s+["\']([^"\']+)["\']', text)
+        if m:
+            candidate = Path(m.group(1))
+            if candidate.is_absolute() and candidate.is_file():
+                target = candidate.resolve()
+    jar = target.parent.parent / "lib" / "kotlin-stdlib.jar"
+    if not jar.is_file() and os.environ.get("KOTLIN_HOME"):
+        jar = Path(os.environ["KOTLIN_HOME"]) / "lib" / "kotlin-stdlib.jar"
     if not jar.is_file():
-        print(f"kotlin stdlib not found at {jar}", file=sys.stderr)
+        print(f"kotlin stdlib not found near {target.parent.parent}", file=sys.stderr)
         raise SystemExit(1)
     return jar
 
