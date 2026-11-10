@@ -12,11 +12,16 @@
  *     details are read via kylinlogger_last_error_message() (per-thread).
  *   - Strings are UTF-8, NUL-terminated at the boundary. Any string RETURNED by
  *     this library must be released with kylinlogger_free_string().
- *     NOTE: §2.2 of the architecture prefers (UTF-8, length) strings; this ABI
- *     uses NUL-terminated `const char*` for loader simplicity, so a value with
+ *     NOTE: §2.2 of the architecture requires explicit byte lengths; ABI v1
+ *     keeps NUL-terminated `const char*` for loader simplicity, so a value with
  *     an embedded NUL is truncated at the boundary — avoid embedded NULs.
- *   - All functions are safe to call from multiple threads; the trace-context
- *     carrier is thread-local (push/pop must be balanced on the same thread).
+ *     Adding a length-carrying entry point changes this contract's surface and
+ *     therefore requires KYLOGGER_ABI_VERSION_MAJOR to be bumped together with a
+ *     new reviewed case-set version; it is never a silent signature edit.
+ *   - Threading: KylinLoggerHandle is Send (a handle created on one thread may
+ *     be used on another) and all entry points are safe to call concurrently;
+ *     the core serialises access to shared state. The trace-context carrier is
+ *     thread-local, so trace_push/trace_pop must be balanced on the SAME thread.
  */
 #ifndef KYLOGGER_H
 #define KYLOGGER_H
@@ -26,6 +31,14 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/*
+ * C ABI major version (kylin-sdk-architecture.md §2.2 / §6). This header is the
+ * SDK's API contract: bump this ONLY when an existing exported signature is
+ * deleted or changed, together with a new reviewed E2E case-set version. Adding
+ * a purely additive declaration keeps the major version unchanged.
+ */
+#define KYLOGGER_ABI_VERSION_MAJOR 1
 
 /* Error codes (i32). */
 #define KYLOGGER_OK 0

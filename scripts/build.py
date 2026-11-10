@@ -201,6 +201,11 @@ PLAIN_VERSION_FILES = (
 # `.dll` / `.dylib` / `.so` / `.lib` as if they were assets.
 PACKAGE_SOURCES = ("pkg",)
 
+# Kylin SDK Architecture §7.1: a single published asset may not exceed 2 GiB.
+# The guard lives in `package` (the only stage that stages delivery-ready bytes),
+# so an oversized slice is refused BEFORE `publish` can attach it to a release.
+MAX_ASSET_BYTES = 2 * 1024 * 1024 * 1024
+
 # Executable names of each language's standard tools -- used only for "toolchain readiness" probing (ScriptContract §3.4)
 LANG_TOOL_PROBES = {
     "rust": ("cargo",),
@@ -650,7 +655,10 @@ def _assert_producible(platform_slug):
 # KylinArtifacts git repo or hand-copying a binary. `kylinartifacts.json` declares
 # the pinned version (v0.1.0-rc1) and `scripts/pull-kylinmask.py` installs it via
 # `kyart` (artifact-cli) into `vendor/kylinmask/`, writing `kylinartifacts.lock`.
-# CI runs `python scripts/pull-kylinmask.py --frozen` before `build.py test`.
+# CI runs `python scripts/pull-kylinmask.py` (non-frozen) before `build.py test`:
+# the committed lock records one host platform, so `install --frozen` would reject
+# the other runners of the multi-platform matrix. Non-frozen `install` still
+# verifies sha256 fail-closed. `--frozen` is for a single-platform restore.
 KYLINMASK_PRODUCT = "kylinmask"
 KYLINMASK_VENDOR = REPO_ROOT / "vendor" / "kylinmask"
 KYLINMASK_LIB_NAMES = ("libkylinmask.dylib", "libkylinmask.so", "kylinmask.dll", "libkylinmask.dll")
@@ -1545,6 +1553,39 @@ def _assert_thin(staged, strict):
                  % (name, ", ".join(sorted(fat)[:5])))
 
 
+def assert_asset_size(path, limit=MAX_ASSET_BYTES):
+    """Kylin SDK Architecture §7.1: refuse a single asset above the size limit.
+
+    Fails closed and reuses the script's existing `log()` channel for the
+    measured branch decision, so a refused asset is visible in the build log.
+    """
+    size = path.stat().st_size
+    if size > limit:
+        log("  asset-size gate: REFUSED %s (%d bytes, limit %d)" % (path.name, size, limit))
+        fail("asset '%s' is %d bytes, over the single-asset limit of %d bytes "
+             "(Kylin SDK Architecture §7.1)" % (path.name, size, limit))
+    log("  asset-size gate: %s (%d bytes, limit %d)" % (path.name, size, limit))
+    return size
+
+
+def collect_delivery_assets(root, limit=MAX_ASSET_BYTES):
+    """Collect delivery-ready files from PACKAGE_SOURCES, size-gated.
+
+    The guard is part of the collection path (not a standalone function someone
+    can forget to call), so every asset `cmd_package` stages is checked.
+    """
+    collected = []
+    for sub in PACKAGE_SOURCES:
+        source = root / sub
+        if not source.is_dir():
+            continue
+        for item in sorted(source.iterdir()):
+            if item.is_file():
+                assert_asset_size(item, limit=limit)
+                collected.append(item)
+    return collected
+
+
 def cmd_package(args):
     """ScriptContract §2.4: input in build/<p>/<c>/, output collected into the SINGLE delivery-staging root build/dist/ (OutputFolder §0 / Engine §2 / SKILL.md)."""
     platform_slug = resolve_platform(args.platform, args.allow_cross)
@@ -1556,18 +1597,11 @@ def cmd_package(args):
     else:
         DIST_ROOT.mkdir(parents=True, exist_ok=True)
     log("package %s %s %s" % (PRODUCT, version, platform_slug))
-    collected = []
     # PACKAGE_SOURCES (above) decides WHICH subdirectories are delivery-ready.
     # SDK repos that wrap their deliverable into `pkg/` must narrow it to ("pkg",)
     # so the intermediate .so/.a left in bin/ and lib/ are never published as if
     # they were assets (OutputFolder §0 three-way split).
-    for sub in PACKAGE_SOURCES:
-        source = root / sub
-        if not source.is_dir():
-            continue
-        for item in sorted(source.iterdir()):
-            if item.is_file():
-                collected.append(item)
+    collected = collect_delivery_assets(root)
     staged = {}
     for item in collected:
         # split_ext (not Path.suffix) so `.tar.gz` stays `.tar.gz` and the store
