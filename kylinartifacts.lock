@@ -5,7 +5,7 @@
     {
       "product": "kylinmask",
       "version": "v0.1.0-rc4",
-      "platform": "auto",
+      "platform": "darwin-x64",
       "link": "vendor/kylinmask",
       "link_mode": "softlink",
       "store_entry": "store/kylinmask/v0.1.0-rc4",

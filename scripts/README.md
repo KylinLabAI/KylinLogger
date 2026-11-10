@@ -345,3 +345,32 @@ a test step at the verification level tabled above; a binding whose toolchain is
 `build` / `test` / `clean` / `package` / `publish` themselves are the scaffold's implementations —
 `package` keeps compound extensions intact (`.tar.gz` never collapses to `.gz`) and `publish` already drives the
 KylinArtifacts CLI.
+
+## Publish-contract gates (Kylin SDK Architecture §7 / §8)
+
+`package` refuses any single delivery-ready asset larger than **2 GiB**
+(`MAX_ASSET_BYTES` / `assert_asset_size()`). The guard is part of
+`collect_delivery_assets()`, the collection path `cmd_package` uses, so every
+asset staged into `build/dist/` is checked before `publish` can attach it to a
+release. A refusal logs the measured byte count through the script's existing
+`log()` channel and then fails closed via `fail()` (stderr, exit 1); a pass is
+logged the same way. `test/unit/test_sdk_contract.py` asserts the limit, the
+refusal and that the collection path itself is gated.
+
+`kylinartifacts.lock` is a committed resolution, not a host-dependent guess: it
+carries no `auto` platform value and records a 64-hex sha256 per platform slot.
+CI currently restores the dependency with **non-frozen**
+`python scripts/pull-kylinmask.py`: the lock records one host platform, so
+`kyart install --frozen` would reject the other runners of the multi-platform
+matrix; non-frozen `install` still verifies sha256 fail-closed. `--frozen` is
+available for a single-platform restore. Moving the whole matrix to a frozen
+restore needs a lock that carries every runner's slot and is a named follow-up.
+The declaration in `kylinartifacts.json` is additive-only — the real consumer
+(`scripts/pull-kylinmask.py :: ensure_manifest()`) tolerates unknown future
+fields and preserves the committed pin, which the unit suite verifies.
+
+`include/kylinlogger.h` declares `KYLOGGER_ABI_VERSION_MAJOR` and pins the handle
+threading convention; any change to an existing exported signature requires a
+major bump plus a new reviewed case-set version. Adding a length-carrying string
+entry point is such a contract change and is deliberately not smuggled in as a
+silent signature edit.

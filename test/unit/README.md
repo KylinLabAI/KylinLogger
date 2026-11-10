@@ -1,0 +1,20 @@
+# test/unit — published-contract regression suite
+
+Fast, fully isolated, offline unit tests. No network, no KylinArtifacts access,
+no toolchain and no shared state.
+
+| Test | Contract it freezes |
+|---|---|
+| `test_sdk_contract.py :: AbiSurfaceTest` | the 13 full C ABI v1 prototypes (return type + parameters), `KYLOGGER_ABI_VERSION_MAJOR`, handle `Send` / concurrent-call documentation, explicit-byte-length rule (Architecture §2.2) |
+| `test_sdk_contract.py :: ManifestContractTest` | the real `ensure_manifest()` consumer tolerates additive manifest fields and keeps the committed pin; the lock carries no `auto` and pins sha256 (Architecture §7.3 / §8) |
+| `test_sdk_contract.py :: AssetSizeGateTest` | the single-asset 2 GiB guard refuses an oversized asset **on the `cmd_package` collection path** (Architecture §7.1) |
+
+Runner (one entry for this suite):
+
+```bash
+python3 -m unittest discover -s test/unit -v
+```
+
+Core Rust unit tests still run through the single build entry
+(`python3 scripts/build.py test --lang rust --strict`); this suite covers the
+publish/consumption contracts that the core tests cannot see.
