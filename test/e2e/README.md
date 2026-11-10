@@ -22,10 +22,12 @@ The current sample tree does **not** yet satisfy that rule — see
 | L2 | `sampleMacRustTest` | macOS | Rust |
 | L3 | `sampleMacJavaTest` | macOS | Java |
 | L4 | `sampleAndroidDartTest` | Android | Dart |
-| L5 | `sampleMacWasmTest` | macOS headless browser | JS-Lite / WASM |
+| L5 | `sampleMacWasmTest` | web (headless-browser runner host) | JS-Lite / WASM |
 
-Architecture variants are extra **runs** of the same app, not new apps. Both
-the `node` and the `browser` branch of the dual-target TS asset must be exercised.
+Architecture variants are extra **runs** of the same app, not new apps. This
+repo ships the Node `ts-any` binding and the browser `jslite-any` asset as two
+separate packages, so P2 and L5 are two distinct cells (Architecture §4 allows
+either the merged dual-target form or two assets; the latter is used here).
 
 ## Hard rules
 
@@ -61,13 +63,23 @@ Omissions recorded here so no cell is silently dropped:
   `sampleIOSSwiftTest` (iOS: TODO-005) and P6 `sampleOhosArkTSTest`
   (OHOS: TODO-006). P1 (Windows/Go) and P5 (Android/Kotlin) have harness samples
   today but still resolve local build bytes rather than published artifacts.
-- Language-primary cells missing: L1 Python, L2 Rust, L3 Java, L4 Dart and L5
-  `sampleMacWasmTest` (browser/WASM: TODO-003). The browser cell is a
-  language-primary omission, not a platform-primary one.
-- The shared C01..C09 case spec, independent goldens, canonical result payload,
-  separate environment report and negative missing-library mode are not yet
-  committed; the current `cases/catalog.json` and `lib/runner.py` are the
-  in-repo cross-language conformance harness, not the external-consumer case set.
+- Language-primary cells missing: L1 Python, L2 Rust, L3 Java and L4 Dart.
+  L5 `sampleMacWasmTest` is now present (TODO-003): a CLI-first browser sample
+  with an offline Node host, a `KYLIN_E2E_NEGATIVE=1` no-fallback mode
+  (case C08), fixed reviewed goldens for C01/C05, byte-identical comparison of
+  the canonical `results` payload, a separate environment report, exit codes
+  0/1/2 and a script-owned strict `e2e-web` CI cell. Its full Playwright
+  three-engine browser run remains pending browser provisioning.
+- `sampleMacWasmTest/sample.json` declares `platforms: ["web"]` on purpose: the
+  in-repo `lib/runner.py` harness discovers samples by desktop slug and expects
+  `XL-*` case IDs, so this external-consumer app must NOT be auto-discovered by
+  `e2e-desktop`. Only the `e2e-web` job drives it.
+- The shared **C01..C09** case set is still incomplete: only C01, C05 and C08
+  are committed (in `sampleMacWasmTest/golden.mjs`), and that golden is local to
+  this app rather than a cross-app shared spec. The existing `cases/catalog.json`
+  and `lib/runner.py` remain the in-repo cross-language conformance harness, not
+  the external-consumer case set. A `log()` case cannot run yet: the bare
+  `wasm32-unknown-unknown` core traps without a host-provided clock/sink.
 - `test/performance/` is intentionally omitted — no SDK load/soak SLO is defined.
 
 Running the current in-repo E2E comparator:

@@ -347,3 +347,58 @@ jobs:
           path: ${{ runner.temp }}/e2e-report-android-x64.json
           retention-days: 7
           if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Browser cell (L5 / sampleMacWasmTest). Every step is script-owned:
+  # `build.py` builds + packages + tests js-lite; the sample app consumes
+  # ONLY the extracted published asset, never a repository source path.
+  # `--strict` turns a missing toolchain/core into a hard failure.
+  # ------------------------------------------------------------------
+  e2e-web:
+    name: E2E browser / js-lite (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.REF }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the wasm32 Rust target (runner prerequisite)
+        run: rustup target add wasm32-unknown-unknown
+      - name: Build and package the browser asset (script-owned)
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang js-lite --strict
+          python3 scripts/build.py package --strict
+      - name: Build the real wasm32 core for the strict E2E gate
+        run: python3 scripts/build.py build --platform wasm32 --lang rust --strict --allow-cross
+      - name: Run the js-lite offline E2E gate (script-owned)
+        run: python3 scripts/build.py test --lang js-lite --strict
+      - name: Run the browser sample against the PUBLISHED asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/jslite"
+          tar xzf build/dist/kylinlogger-*-jslite-any.tar.gz -C "${RUNNER_TEMP}/jslite"
+          export KYLINLOGGER_JSLITE_MODULE="${RUNNER_TEMP}/jslite/wrappers/jslite/src/index.mjs"
+          export KYLINLOGGER_WASM="${RUNNER_TEMP}/jslite/wasm/kylinlogger.wasm"
+          export KYLINLOGGER_E2E_OUT="${RUNNER_TEMP}/e2e-report-wasm.json"
+          export KYLINLOGGER_E2E_ENV_OUT="${RUNNER_TEMP}/e2e-env-wasm.json"
+          node test/e2e/samples/sampleMacWasmTest/run.mjs
+          KYLIN_E2E_NEGATIVE=1 \
+          KYLINLOGGER_E2E_OUT="${RUNNER_TEMP}/e2e-report-wasm-negative.json" \
+          KYLINLOGGER_E2E_ENV_OUT="${RUNNER_TEMP}/e2e-env-wasm-negative.json" \
+            node test/e2e/samples/sampleMacWasmTest/run.mjs
+      - name: Upload the browser E2E reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-wasm
+          path: |
+            ${{ runner.temp }}/e2e-report-wasm*.json
+            ${{ runner.temp }}/e2e-env-wasm*.json
+          retention-days: 7
+          if-no-files-found: error

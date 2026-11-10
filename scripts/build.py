@@ -50,7 +50,7 @@ KYLINARTIFACTS_REPO = "https://gitee.com/KylinLab/KylinArtifacts.git"
 KYLINARTIFACTS_VERSION = os.environ.get("KYLINARTIFACTS_VERSION", "master").strip() or "master"
 
 # ScriptContract §3.1: full set of --lang values
-LANGS = ("rust", "python", "node", "cpp", "dart", "kotlin", "go", "swift", )
+LANGS = ("rust", "python", "node", "cpp", "dart", "kotlin", "go", "swift", "js-lite", )
 
 # ScriptContract §3.1: multi-language build order. KylinLogger's Rust core IS the
 # native library every other binding loads at runtime, so `rust` is built (and
@@ -160,6 +160,7 @@ EXTRA_VERSION_MANIFESTS = (
     "core/Cargo.toml",
     "wrappers/rust/Cargo.toml",
     "wrappers/ts/package.json",
+    "wrappers/jslite/package.json",
     "wrappers/python/pyproject.toml",
     "wrappers/python/kylinlogger/__init__.py",   # __version__ ships in the package
     "wrappers/dart/pubspec.yaml",
@@ -623,10 +624,15 @@ LANG_BINDINGS = {
     "swift": (("swift", "swift"),),
     "dart": (("dart", "dart"),),
     "kotlin": (("kotlin", "kotlin"), ("java", "java")),
+    # Browser / WASM entry point: its own `jslite-any` asset, NOT merged into
+    # the Node `ts-any` binding (Architecture §4 allows either form; this repo
+    # ships them separately so the browser branch carries its .wasm bytes).
+    "js-lite": (("jslite", "jslite"),),
 }
 
 # OutputFolder §5: toolchain output that must NEVER be packaged or leak outside build/.
-WRAPPER_IGNORE = ("node_modules", ".dart_tool", "target", "build", "__pycache__", ".pytest_cache")
+WRAPPER_IGNORE = ("node_modules", ".dart_tool", "target", "build", "__pycache__",
+                  ".pytest_cache", "test", "tests")
 
 # Engine §3 "intersect the matrix with the repo's PRODUCIBLE set — fail fast, not
 # deep". The scaffold's `resolve_platform` applies the host-ENVELOPE gate (what the
@@ -1084,6 +1090,15 @@ def _build_binding(lang, root, platform_slug, config, version, strict=False):
         header = INCLUDE_DIR / "kylinlogger.h"
         if header.is_file():
             shutil.copy2(str(header), str(stage / "include" / header.name))
+        if lang == "js-lite":
+            # The browser branch IS the compiled core (Architecture §4: js-lite
+            # ships a `.wasm`). Build the same Rust core for wasm32 here so the
+            # asset can never be published without its native bytes, and there
+            # is no second, pure-JS implementation to drift from it.
+            wasm = _build_core(root / "obj" / "cargo", WASM_PLATFORM, config)
+            wasm_dir = stage / "wasm"
+            wasm_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(wasm), str(wasm_dir / wasm.name))
         # A binding is platform-INDEPENDENT (it loads the core at runtime), so its
         # slug is `any`; the platform-specific core it needs is the `rust` package.
         _copy_metadata(stage, version, "any")
@@ -1294,6 +1309,37 @@ def _test_swift(root, platform_slug, config, version, strict=False):
           "--scratch-path", str(root / "swift")], env=env)
 
 
+def _test_jslite(root, platform_slug, config, version, strict=False):
+    """Script-owned offline E2E gate for the browser wrapper.
+
+    Runs `node --test wrappers/jslite/test/offline.mjs` through the single build
+    entry. The signature-correct synthetic fixture always proves the glue; a
+    built wasm32 core additionally exercises the REAL WASM bytes. Under
+    `--strict` a missing real core is a hard failure (a SKIP must never
+    masquerade as PASS); non-strict runs still execute the synthetic cases with
+    a loud warning. A missing/unloadable core always fails the test — never a
+    fallback.
+    """
+    script = WRAPPERS_DIR / "jslite" / "test" / "offline.mjs"
+    if not script.is_file():
+        _skip("js-lite offline E2E script missing: %s" % script, strict)
+        return
+    wasm = build_dir(WASM_PLATFORM, config) / "lib" / "kylinlogger.wasm"
+    # A SKIP must never masquerade as a PASS: under --strict the gate REFUSES
+    # to run without the REAL wasm32 core (build it with
+    # `build --platform wasm32 --lang rust --strict`). Non-strict runs still
+    # execute the synthetic glue fixture, with a loud warning and an explicitly
+    # empty KYLINLOGGER_WASM so no stale path can be picked up.
+    if not wasm.is_file():
+        if strict:
+            fail("no real wasm32 core at %s; build it first so the real-core "
+                 "E2E case is not silently skipped (fatal under --strict)" % wasm)
+        log("  Warning: no real wasm32 core at %s — running the synthetic "
+            "glue fixture only" % wasm)
+    _run(["node", "--test", str(script)],
+         env={"KYLINLOGGER_WASM": str(wasm) if wasm.is_file() else ""})
+
+
 # One test step per declared language (the `rust` core first — BUILD_ORDER).
 TEST_STEPS = {
     "rust": _test_rust,
@@ -1304,6 +1350,7 @@ TEST_STEPS = {
     "cpp": _test_cpp,
     "go": _test_go,
     "swift": _test_swift,
+    "js-lite": _test_jslite,
 }
 
 

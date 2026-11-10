@@ -1,0 +1,15 @@
+{
+  "name": "sampleMacWasmTest",
+  "lang": "js-lite",
+  "platforms": ["web"],
+  "requires": ["node"],
+  "copy": [],
+  "build": [],
+  "run": ["node", "run.mjs"],
+  "repeat": 1,
+  "timeout": 120,
+  "passes": [
+    { "name": "default" },
+    { "name": "no-fallback", "env": { "KYLIN_E2E_NEGATIVE": "1" } }
+  ]
+}

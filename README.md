@@ -85,7 +85,7 @@ core/             the SINGLE implementation (Rust): envelope, level-gate,
 
 - `core/` — the single Rust implementation (see [`core/README.md`](core/README.md))
 - `include/kylinlogger.h` — the stable C ABI every wrapper depends on
-- `wrappers/` — thin per-language bindings (python, rust, ts, dart, java ✅ verified; cpp/go/kotlin/swift source-only; jslite blocked — see [`wrappers/README.md`](wrappers/README.md))
+- `wrappers/` — thin per-language bindings (python, rust, ts, dart, java ✅ verified; cpp/go/kotlin/swift source-only; `jslite` is a WASM-backed browser wrapper with an offline E2E gate — see [`wrappers/README.md`](wrappers/README.md))
 - `scripts/build.py` — the **single** build entry point (`build`/`test`/`clean`/`package`/`publish`; see [`scripts/README.md`](scripts/README.md))
 - `test/` — canonical conformance fixtures (`fixtures/`)
 - `vendor/kylinmask/` — gitignored cache of the published KylinMask **binary packages** from KylinArtifacts (node_modules analogy — never source, never committed)

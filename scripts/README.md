@@ -393,3 +393,23 @@ os/arch, so the publishable asset is addressed as `any`
 the build-stage slug never enters an asset name. Host-only seams are cfg-gated
 in `core/` — see [`core/README.md`](../core/README.md).
 `test/unit/test_wasm_target.py` freezes the registration and the cfg seams.
+
+## js-lite browser binding (`--lang js-lite`)
+
+`js-lite` is a real `--lang` value now (see `LANGS`, `LANG_BINDINGS` and
+`TEST_STEPS`). `build --lang js-lite --strict` compiles the **same** Rust core
+for wasm32 and stages `wrappers/jslite/` + `wasm/kylinlogger.wasm` into
+`kylinlogger-<version>-jslite-any.tar.gz`; `test --lang js-lite --strict` runs
+the script-owned `node --test wrappers/jslite/test/offline.mjs` gate. Under
+`--strict` it **fails** unless a real wasm32 core was built first
+(`build --platform wasm32 --lang rust --strict`), so the real-core case is never
+silently skipped; any `--lang` list that includes `js-lite` under `--strict`
+(such as `--lang all`) therefore has that prerequisite. Non-strict runs still
+execute the synthetic glue fixture with a loud warning.
+`wrappers/jslite/package.json` is included in the version-consistency gate, and
+`test/` / `tests/` are excluded from published wrapper bytes.
+
+The wrapper has **no pure-JS fallback**: a missing, unloadable or incomplete
+WASM core is a hard error (Architecture §2). The browser asset lives under
+`wasm/`, so the `<language>-any` thin-wrapper gate sees no native core library
+in `lib/<os>-<arch>/`.
