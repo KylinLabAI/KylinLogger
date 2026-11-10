@@ -8,6 +8,7 @@ no toolchain and no shared state.
 | `test_sdk_contract.py :: AbiSurfaceTest` | the 13 full C ABI v1 prototypes (return type + parameters), `KYLOGGER_ABI_VERSION_MAJOR`, handle `Send` / concurrent-call documentation, explicit-byte-length rule (Architecture §2.2) |
 | `test_sdk_contract.py :: ManifestContractTest` | the real `ensure_manifest()` consumer tolerates additive manifest fields and keeps the committed pin; the lock carries no `auto` and pins sha256 (Architecture §7.3 / §8) |
 | `test_sdk_contract.py :: AssetSizeGateTest` | the single-asset 2 GiB guard refuses an oversized asset **on the `cmd_package` collection path** (Architecture §7.1) |
+| `test_wasm_target.py` | freezes the wasm32 target registration, the `any` asset-name contract, the produced archive's `lib/wasm32/*.wasm` contents and metadata, the host-smoke guard, and the host-only cfg seams |
 
 Runner (one entry for this suite):
 

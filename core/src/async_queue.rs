@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
 use crate::envelope::Envelope;
@@ -28,6 +29,7 @@ pub struct AsyncQueue {
     inner: Arc<Inner>,
     dropped: AtomicU64,
     overflow: AtomicU64,
+    #[cfg(not(target_arch = "wasm32"))]
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -66,12 +68,21 @@ impl AsyncQueue {
             inner: Arc::clone(&inner),
             dropped: AtomicU64::new(0),
             overflow: AtomicU64::new(0),
+            #[cfg(not(target_arch = "wasm32"))]
             worker: Mutex::new(None),
         };
-        *q.worker.lock().unwrap() = Some(q.spawn_worker(inner));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *q.worker.lock().unwrap() = Some(q.spawn_worker(inner));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            drop(inner);
+        }
         q
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn spawn_worker(&self, inner: Arc<Inner>) -> JoinHandle<()> {
         std::thread::Builder::new()
             .name("kylinlogger-drain".into())
@@ -102,6 +113,29 @@ impl AsyncQueue {
             .expect("spawn kylinlogger drain worker")
     }
 
+    /// Thread-free drain for wasm32: the JS host drives the queue synchronously
+    /// from `enqueue` / `flush`. Same fail-closed rules as the worker thread —
+    /// a panicking sink drops that record and never kills the pipeline.
+    #[cfg(target_arch = "wasm32")]
+    fn drain_pending(&self) {
+        loop {
+            let env = {
+                let mut buf = self.inner.buffer.lock().unwrap();
+                match buf.pop_front() {
+                    Some(e) => {
+                        self.inner.active.fetch_add(1, Ordering::AcqRel);
+                        e
+                    }
+                    None => break,
+                }
+            };
+            let _active = ActiveGuard(&self.inner.active);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (self.inner.drain_fn)(env);
+            }));
+        }
+    }
+
     /// Non-blocking enqueue. On overflow: drop oldest, increment counters.
     pub fn enqueue(&self, envelope: Envelope) {
         {
@@ -114,10 +148,14 @@ impl AsyncQueue {
             buf.push_back(envelope);
         }
         self.inner.cv.notify_one();
+        #[cfg(target_arch = "wasm32")]
+        self.drain_pending();
     }
 
     /// Flush: wait until the buffer is empty AND the worker is idle.
     pub fn flush(&self) {
+        #[cfg(target_arch = "wasm32")]
+        self.drain_pending();
         loop {
             let empty = self.inner.buffer.lock().unwrap().is_empty();
             let idle = self.inner.active.load(Ordering::Acquire) == 0;
@@ -125,6 +163,7 @@ impl AsyncQueue {
                 return;
             }
             self.inner.cv.notify_one();
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
@@ -143,6 +182,7 @@ impl AsyncQueue {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn join_worker(&self) {
         if let Some(handle) = self.worker.lock().unwrap().take() {
             self.close();
@@ -153,6 +193,7 @@ impl AsyncQueue {
 
 impl Drop for AsyncQueue {
     fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.join_worker();
     }
 }
