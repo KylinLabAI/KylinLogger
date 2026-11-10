@@ -11,6 +11,7 @@ no toolchain and no shared state.
 | `test_wasm_target.py` | freezes the wasm32 target registration, the `any` asset-name contract, the produced archive's `lib/wasm32/*.wasm` contents and metadata, the host-smoke guard, and the host-only cfg seams |
 | `test_ios_slices.py` | freezes the two iOS simulator Rust triples, the no-standalone-asset rule, the slice-only build routing and the fail-closed XCFramework assembly gate |
 | `test_ios_samples.py` | freezes the three iOS consumer apps' published-asset-only contract, shared-case reuse, harness non-discovery, the strict asset+contract CI cell, the flat shared report shape with digests and the fail-closed collector |
+| `test_ohos_samples.py` | mirrors that contract for the three OHOS apps, including the real `compare_reports` compatibility check and the strict OHOS asset+contract CI cell |
 
 Runner (one entry for this suite):
 

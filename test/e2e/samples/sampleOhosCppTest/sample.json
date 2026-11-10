@@ -1,0 +1,23 @@
+{
+  "name": "sampleOhosCppTest",
+  "lang": "cpp",
+  "platforms": ["ohos-arm64"],
+  "requires": ["hvigorw", "cmake", "hdc"],
+  "consumes": [
+    "kylinlogger-v0.1.0-ohos-arm64.tar.gz",
+    "kylinlogger-v0.1.0-cplusplus-any.tar.gz"
+  ],
+  "shared_cases": "test/e2e/cases/catalog.json",
+  "result": "results.json",
+  "environment_report": "environment.json",
+  "status": "definition-only",
+  "device_runner": "pending-provisioning",
+  "copy": [],
+  "build": [["cmake", "--build", ".", "--target", "KylinLoggerOhosCpp"]],
+  "run": ["hdc", "shell", "aa", "test", "-b", "ai.kylinlab.sampleohoscpptest"],
+  "repeat": 1,
+  "timeout": 900,
+  "passes": [
+    { "name": "device-arm64", "destination": "ohos-arm64 device" }
+  ]
+}

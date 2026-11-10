@@ -23,14 +23,19 @@
 #                and the `xcodebuild` assembly, this job only asserts the result.
 #   e2e-ios-arm64  strict asset + contract gate for the three iOS consumer apps
 #                (TODO-005); simulator execution is a provisioning follow-up.
+#   e2e-ohos-arm64  strict asset + contract gate for the three OHOS consumer
+#                apps (TODO-006) on the self-hosted OHOS agent; device execution
+#                is a provisioning follow-up.
 #   e2e-android  android-x64 on an x86_64 emulator (API 35) via
 #                KYLIN_E2E_PLATFORM. The mask cases report SKIP: the published
 #                KylinMask package has no android-x64 slot — a hard limit, see
 #                test/e2e/baseline.md.
 #
 # HARD LIMITS this workflow CANNOT cover
-#   ohos-arm64   needs a HarmonyOS device or emulator image (self-hosted runner),
-#                otherwise the cell stays open.
+#   ohos-arm64   the three OHOS app DEFINITIONS now exist (TODO-006) and the
+#                e2e-ohos-arm64 cell proves their asset and report contracts.
+#                Running them needs a HarmonyOS device / emulator image plus
+#                DevEco / Hvigor / ohpm on the self-hosted runner.
 #   iOS samples  the three simulator-linked app DEFINITIONS now exist
 #                (TODO-005) and the e2e-ios-arm64 cell proves their asset and
 #                report contracts. Booting a simulator and running their
@@ -420,6 +425,67 @@ jobs:
         with:
           name: kylinlogger-ios-cell
           path: build/dist/*-ios-arm64.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # OHOS cell (P6 / the three OHOS sample apps from TODO-006). Strict ASSET +
+  # CONTRACT gate on the self-hosted OHOS agent (plan §5.1: DevEco / OHOS SDK /
+  # Hvigor / ohpm / attached device). Building the ohos-arm64 core slice and
+  # verifying the three consumer definitions is script-owned; booting a device
+  # and running the ArkUI/NAPI apps needs provisioning and is an explicit
+  # follow-up — it is NOT faked with a green placeholder step.
+  # ------------------------------------------------------------------
+  e2e-ohos-arm64:
+    name: E2E OHOS cell (assets + contracts)
+    runs-on: [self-hosted, ohos]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.REF }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Build the published ohos-arm64 asset (script-owned, ONE invocation)
+        # `runs-on: [self-hosted, ohos]` is the plan §5.1 agent: it exports
+        # OHOS_SDK_ROOT (native clang) and has the OHOS NDK / Rust target.
+        # build.py fails loudly when OHOS_SDK_ROOT is unset — no silent skip.
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" build --platform ohos-arm64 --lang rust --strict --allow-cross
+          "$PY" "$SCRIPT" package --platform ohos-arm64 --strict --allow-cross
+      - name: Install the published asset into the three consumer apps
+        shell: bash
+        run: |
+          set -euo pipefail
+          for app in sampleOhosArktsTest sampleOhosCppTest sampleOhosRustTest; do
+            dest="test/e2e/samples/$app/vendor"
+            mkdir -p "$dest"
+            tar xzf build/dist/*-ohos-arm64.tar.gz -C "$dest"
+            cp test/e2e/cases/catalog.json "test/e2e/samples/$app/cases.json"
+          done
+          test -f "test/e2e/samples/sampleOhosArktsTest/vendor/lib/ohos/arm64/libkylinlogger.so"
+      - name: Assert the app and shared-report contracts
+        shell: bash
+        run: python3 -m unittest discover -s test/unit -p test_ohos_samples.py -v
+      - name: Prove the shared report collector fails closed on an empty run
+        shell: bash
+        run: |
+          set -euo pipefail
+          if python3 test/e2e/samples/ohos-shared/collect.py \
+              --catalog test/e2e/cases/catalog.json \
+              --out "${RUNNER_TEMP}/ohos-negative.json"; then
+            echo "::error::collector accepted a run with zero measured apps"
+            exit 1
+          fi
+      - name: Upload the OHOS asset
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-ohos-cell
+          path: build/dist/*-ohos-arm64.tar.gz
           retention-days: 7
           if-no-files-found: error
 

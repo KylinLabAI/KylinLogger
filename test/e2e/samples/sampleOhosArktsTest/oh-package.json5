@@ -1,0 +1,14 @@
+{
+  "name": "sampleOhosArktsTest",
+  "version": "0.1.0",
+  "description": "Thin ArkUI consumer of the published KylinLogger OHOS assets.",
+  "main": "entry/src/main/ets/EntryAbility.ets",
+  "dependencies": {
+    // Published `kylinlogger-<version>-arkts-ohos-arm64.tgz` (.har), installed
+    // by the future self-hosted device runner. Never a repo wrappers/ path.
+    "kylinlogger": "file:./vendor/kylinlogger-arkts.har"
+  },
+  "devDependencies": {
+    "@ohos/hypium": "1.0.19"
+  }
+}
