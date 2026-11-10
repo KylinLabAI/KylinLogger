@@ -64,7 +64,7 @@ on that platform; **UM** = not measured (no sample yet, planned for the named
 phase); **ARTIFACT** = the core slice was built and its architecture verified, but
 no sample ran on that platform; **SKIP** = a sample manifest covers the host but
 its toolchain is absent there, so every case SKIPs with the missing tool named
-(the runner-synthesized cross-language case `XL-PAR-01` still reports PASS).
+(the historical runs below show the runner-synthesized `XL-PAR-01` as PASS; since TODO-007 an unmeasured column SKIPs instead — see the aggregation row in the defect table).
 
 | Language | win-x64 | win-arm64 | mac-x64 | mac-arm64 | linux-x64 | linux-arm64 | ios-arm64 | android-x64 | android-arm64 | ohos-arm64 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -603,6 +603,6 @@ change once it is.
 | §9.1 row 3 (iOS **samples**) | `ios-sim-x64` / `ios-sim-arm64` are `BUILD_STAGE_ONLY` in `scripts/build.py` and absent from `PRODUCIBLE_SLUGS`, so no simulator-linked sample can be built. The device slice and its XCFramework are the furthest the current build goes. | code gap — not host capability |
 | `android-x64` mask cases | the published KylinMask `v0.1.0-rc4` package ships `android-arm64` but **no `android-x64`** slot. On the x86_64 emulator `XL-RED-01/02` SKIP. A future package release that adds the slot **and** ships `logger-v1` flips them to PASS; until both exist the workflow cannot set `KYLINMASK_PROFILE` to anything real. | package gap |
 | `configs/profiles/logger-v1.json` in the package | the package ships no profile, so every masked run depends on the `KYLINMASK_PROFILE` dev override — a packaging defect, not a verification gap. | code / packaging defect |
-| `XL-PAR-01` aggregation | the synthesized row is assigned to every language, so a fully-SKIP column (`swift` on Linux) still reports PASS; the row is not a measurement there (see the R-9 section above). | code defect in `test/e2e/lib/runner.py` |
+| `XL-PAR-01` aggregation | **Historical measurement (superseded).** The synthesized row used to be assigned to every language, so a fully-SKIP column (`swift` on Linux) reported PASS; the row was not a measurement there (see the R-9 section above). Fixed by TODO-007: the aggregate row is now only given to languages that produced a measured parity leg, and a run with zero measured legs SKIPs with a reason and FAILS the gate. The matrix rows above are point-in-time evidence and are intentionally left unchanged. | code defect in `test/e2e/lib/runner.py` — fixed |
 | P2 `js-lite` | blocked on a WASM core; a pipeline can only run a port that exists. | core work |
 

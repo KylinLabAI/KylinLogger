@@ -12,6 +12,7 @@ no toolchain and no shared state.
 | `test_ios_slices.py` | freezes the two iOS simulator Rust triples, the no-standalone-asset rule, the slice-only build routing and the fail-closed XCFramework assembly gate |
 | `test_ios_samples.py` | freezes the three iOS consumer apps' published-asset-only contract, shared-case reuse, harness non-discovery, the strict asset+contract CI cell, the flat shared report shape with digests and the fail-closed collector |
 | `test_ohos_samples.py` | mirrors that contract for the three OHOS apps, including the real `compare_reports` compatibility check and the strict OHOS asset+contract CI cell |
+| `test_parity_aggregation.py` | red-first regression for honest `XL-PAR-01` aggregation: zero measured parity legs never pass, a language without a measured leg is not marked PASS, divergence still FAILs, and `--case` runs do not gain a spurious gate failure |
 
 Runner (one entry for this suite):
 

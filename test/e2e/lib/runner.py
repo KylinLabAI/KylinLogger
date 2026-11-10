@@ -591,13 +591,23 @@ def main(argv: list[str]) -> int:
     # One synthesized row aggregates every parity case: the worst outcome wins
     # (FAIL > PASS > SKIP) so a passing case is not masked by an unrelated
     # mask-dependent SKIP, and a divergence is never overwritten by one.
+    #
+    # An aggregate is EVIDENCE, not a measurement per language (TODO-007):
+    # only languages that actually produced a measured parity leg may carry the
+    # aggregate result. A fully-SKIP column must never borrow another column's
+    # PASS, and a run with zero measured legs must fail the gate instead of
+    # reporting a green parity result. `merge_results` is deliberately
+    # untouched — measured legs keep their existing worst-outcome semantics.
     parity_ids = [c["id"] for c in catalog["cases"] if c.get("parity")]
     parity_rank = {"SKIP": 0, "PASS": 1, "FAIL": 2}
     parity_status = "SKIP"
     parity_details: list[str] = []
+    measured_langs: set[str] = set()
+    parity_requested = only_cases is None or any(cid in only_cases for cid in parity_ids)
     for case in parity_ids:
         digests = {lang: item["digest"] for (lang, cid), item in merged.items()
                    if cid == case and item["status"] == "PASS" and item.get("digest")}
+        measured_langs.update(digests)
         if len(digests) < 2:
             parity_details.append(f"{case}: SKIP (fewer than two participating languages)")
             continue
@@ -610,15 +620,37 @@ def main(argv: list[str]) -> int:
             if parity_rank[parity_status] < parity_rank["PASS"]:
                 parity_status = "PASS"
             parity_details.append(f"{case}: PASS (identical digest across {', '.join(sorted(digests))})")
-    if not langs:
+    if not parity_requested:
+        # A --case filter that excludes every parity case is a targeted run, not
+        # an unmeasured parity gate; do not synthesize a row or add a failure.
+        pass
+    elif not langs:
         merged[("*", "XL-PAR-01")] = {
             "case": "XL-PAR-01", "lang": "*", "platform": platform_name,
             "status": "SKIP", "detail": "no samples ran"}
+        # Same rule as the zero-measured-leg branch: an unmeasured parity gate
+        # is never a green result, even when no language reported at all.
+        failures.append("XL-PAR-01: no measured parity legs (no languages reported)")
+    elif not measured_langs:
+        # ZERO measured legs: report a SKIP with a reason and FAIL the gate.
+        # A PASS here would be a fabricated measurement.
+        merged[("*", "XL-PAR-01")] = {
+            "case": "XL-PAR-01", "lang": "*", "platform": platform_name,
+            "status": "SKIP",
+            "detail": "no measured parity legs; " + ("; ".join(parity_details)
+                                                     or "no parity case produced a digest")}
+        failures.append("XL-PAR-01: no measured parity legs (gate not evaluated)")
     else:
         for lang in langs:
+            if lang in measured_langs:
+                status = parity_status
+                detail = "; ".join(parity_details)
+            else:
+                status = "SKIP"
+                detail = "no measured parity leg for this language"
             merged[(lang, "XL-PAR-01")] = {
                 "case": "XL-PAR-01", "lang": lang, "platform": platform_name,
-                "status": parity_status, "detail": "; ".join(parity_details)}
+                "status": status, "detail": detail}
 
 
     print("\n== matrix ==")

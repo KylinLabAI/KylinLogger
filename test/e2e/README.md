@@ -107,4 +107,6 @@ test/e2e/run-core.sh --parity build/e2e/*.json
 ```
 
 `baseline.md` records the measured platform × language matrix and the known
-runner defect tracked by TODO-007.
+runner defect fixed by TODO-007 (the synthesized `XL-PAR-01` row is now only
+given to languages with a measured parity leg, and a zero-measured run fails
+the gate).
