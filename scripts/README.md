@@ -32,7 +32,7 @@ Rust has no fine-grained configs, so only `debug` is unoptimized.
 
 ### Declared `--lang` set (this repo)
 
-`LANGS = ("rust", "python", "node", "cpp", "dart", "kotlin", "go", "swift")`; `BUILD_ORDER = ["rust"]`
+`LANGS = ("rust", "python", "node", "cpp", "dart", "kotlin", "go", "swift", "js-lite")`; `BUILD_ORDER = ["rust"]`
 (the core is the native library every binding loads at runtime, so it is built first).
 
 | `--lang` | `wrappers/` dir | Binding mechanism | Produces |
@@ -45,9 +45,10 @@ Rust has no fine-grained configs, so only `debug` is unoptimized.
 | `kotlin` | `kotlin/` **+** `java/` | Kotlin/JVM facade over `java.lang.foreign` | `-kotlin-any.tar.gz` **and** `-java-any.tar.gz` |
 | `go` | `go/` | `cgo` | `-go-any.tar.gz` |
 | `swift` | `swift/` | C interop (SwiftPM) | `-swift-any.tar.gz` |
+| `js-lite` | `jslite/` | WASM linear-memory glue over the same C ABI | `-jslite-any.tar.gz` (carries `wasm/kylinlogger.wasm`) |
 
-`jslite/` is **not declared**: it needs a WASM core build and the core spawns a drain thread, so it cannot ship yet
-(`wrappers/jslite/README.md`). `java` has no independent `--lang` entry — ScriptContract §3.1 requires it to be produced
+`jslite/` is declared now (TODO-002 ported the core to wasm32, TODO-003 shipped the
+wrapper); see `wrappers/jslite/README.md`. `java` has no independent `--lang` entry — ScriptContract §3.1 requires it to be produced
 by the `kotlin` module (a separate entry point would only produce a second class tree), and `--lang kotlin` therefore
 verifies the Java binding too. `--lang cpp` produces the asset token **`cplusplus`** (never `-cpp-`, never `-c++-`).
 
@@ -60,6 +61,7 @@ verifies the Java binding too. `--lang cpp` produces the asset token **`cplusplu
 | `kotlin` | the **Java** binding's smoke (the JVM content §3.1 assigns to this module); the Kotlin facade on top of it is additionally compile-checked when `kotlinc` is present — `kotlinc` has no first-party CI provisioning action, so its absence is reported as an explicit `notice`, never counted as a pass |
 | `cpp`, `go` | a compiled smoke (needs `cmake`+compiler / `go`+cgo C compiler) |
 | `swift` | a compile check (`swift build` against the C ABI header) — there is no Swift smoke runner yet |
+| `js-lite` | `node --test wrappers/jslite/test/offline.mjs`: WASM glue, no pure-JS fallback, and (under `--strict`) the real wasm32 core |
 
 Any repo-added `skip` (missing wrapper directory, `Package.swift`, `cmake`, `javac`, …) is **fatal under `--strict`**
 as well: CI may never be green while a declared piece is unverified.
@@ -277,14 +279,18 @@ There is no module-level `target/`, `dist/`, or `out/` in this repo — every to
 
 | Build host | Matrix envelope | KylinLogger producible |
 |---|---|---|
-| macOS | `darwin-arm64` `darwin-x64` `ios-*` `android-*` `linux-*` `ohos-arm64` `wasm32` | `darwin-arm64` `darwin-x64` `linux-*` `ios-arm64` `android-arm64` `ohos-arm64` |
+| macOS | `darwin-arm64` `darwin-x64` `ios-*` `android-*` `linux-*` `ohos-arm64` `wasm32` | `darwin-arm64` `darwin-x64` `linux-*` `ios-arm64` `ios-sim-*` `android-arm64` `ohos-arm64` `wasm32` |
 | Windows | `windows-x64` `android-*` `ohos-arm64` | `windows-x64` `ohos-arm64` `android-arm64` |
-| Linux | `linux-x64` `linux-arm64` `android-*` `ohos-arm64` `wasm32` | `linux-x64` `linux-arm64` `android-arm64` `ohos-arm64` |
+| Linux | `linux-x64` `linux-arm64` `android-*` `ohos-arm64` `wasm32` | `linux-x64` `linux-arm64` `android-arm64` `ohos-arm64` `wasm32` |
 
-`PRODUCIBLE_SLUGS` is the intersection with what this repo actually ships — `any` plus the eight native slugs.
-A slug inside the envelope but outside it (e.g. `android-x64`, `wasm32`, `ios-sim-*`) fails at argument time with a
-one-line reason instead of mid-build at a missing linker (Engine §3 "fail fast, not deep"). `any` (the bindings) is
-host-independent and never needs `--allow-cross`.
+`PRODUCIBLE_SLUGS` is the intersection with what this repo actually produces. A
+slug inside the envelope but outside it (e.g. `android-x64`) fails at argument
+time with a one-line reason instead of mid-build at a missing linker (Engine §3
+"fail fast, not deep"). `wasm32` is producible (its ASSET platform is `any`) and
+`ios-sim-*` are producible build targets (merged into the `ios-arm64`
+XCFramework, never a standalone asset); all three remain `BUILD_STAGE_ONLY` so
+they cannot enter an asset name. `any` (the bindings) is host-independent and
+never needs `--allow-cross`.
 
 > **Known defect — the mobile core slices are mislabelled.** `ios-arm64` / `android-arm64` / `ohos-arm64` are declared
 > producible and the **Woodpecker** CI builders have rows for them (the in-repo GitHub track's matrix is
@@ -413,3 +419,22 @@ The wrapper has **no pure-JS fallback**: a missing, unloadable or incomplete
 WASM core is a hard error (Architecture §2). The browser asset lives under
 `wasm/`, so the `<language>-any` thin-wrapper gate sees no native core library
 in `lib/<os>-<arch>/`.
+
+## iOS simulator slices and the XCFramework
+
+`ios-sim-arm64` (`aarch64-apple-ios-sim`) and `ios-sim-x64`
+(`x86_64-apple-ios`) are now producible build targets and are registered in
+`PRODUCIBLE_SLUGS`, but remain in `BUILD_STAGE_ONLY`: building one produces a
+static archive under `build/<slug>/<config>/slices/` and **no standalone
+asset** — `asset_name()` still refuses to put a simulator slug in a filename.
+
+`build --platform ios-arm64 --lang rust --strict --allow-cross` builds the
+device slice plus both simulator slices and calls
+`_assemble_ios_xcframework()`: the two simulator archives are merged with
+`lipo`, then `xcodebuild -create-xcframework` writes
+`stage/xcframework/KylinLogger.xcframework` so `_tar_tree` ships the bundle
+**inside** the single `...-ios-arm64.tar.gz` asset. A missing required slice or
+a missing `xcodebuild`/`lipo` is a hard failure — a device-only XCFramework can
+never be published as complete. `.github/workflows/e2e-verify.yml`'s
+`ios-slices` cell only asserts the produced asset; it does not inline the Apple
+toolchain commands.

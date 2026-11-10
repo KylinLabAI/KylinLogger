@@ -75,6 +75,16 @@ PLATFORM_SLUGS = (
 # Engine §3 "build-time vs publish-time": these slugs are used only for directories and the matrix, never in asset names
 BUILD_STAGE_ONLY = ("wasm32", "ios-sim-x64", "ios-sim-arm64")
 
+# Architecture §3.1: the iOS simulator is delivered INSIDE the single
+# `ios-arm64` XCFramework, never as a separate platform identifier or asset.
+IOS_DEVICE_SLUG = "ios-arm64"
+IOS_SIM_SLUGS = ("ios-sim-arm64", "ios-sim-x64")
+IOS_SIM_TRIPLES = {
+    "ios-sim-arm64": "aarch64-apple-ios-sim",
+    "ios-sim-x64": "x86_64-apple-ios",
+}
+IOS_STATIC_LIB = "libkylinlogger.a"
+
 # wasm32 is a build-stage slug but IS a producible target: `build --platform
 # wasm32` compiles the same Rust core for the browser. WASM carries no os/arch,
 # so its publishable asset is platform-independent (`any`) per Architecture §3 —
@@ -640,8 +650,8 @@ WRAPPER_IGNORE = ("node_modules", ".dart_tool", "target", "build", "__pycache__"
 # gate on top of it. KylinLogger's native core is built for the desktop OSes CI has
 # native runners for, plus the three mobile slices of the default release matrix
 # (Engine §3); `any` (the runtime-loaded bindings) is host-independent.
-# A slug inside the envelope but outside this set (e.g. `android-x64`,
-# `ios-sim-x64`) dies at argument time with a one-line reason instead of mid-build
+# A slug inside the envelope but outside this set (e.g. `android-x64`) dies at
+# argument time with a one-line reason instead of mid-build
 # at a missing linker. `wasm32` IS producible now: the core compiles for the
 # browser (TODO-002) and its package is addressed as `any`, while `wasm32` stays
 # a build-stage slug that never enters an asset name.
@@ -651,9 +661,12 @@ PRODUCIBLE_SLUGS = (
     # is why pre-releases shipped desktop-only: `_assert_producible` rejects any slug
     # outside this set at ARGUMENT time, so ios/android/ohos could never be built.
     # `windows-arm64` stays OUT (org policy — a valid slug, never in the
-    # default matrix), and `ios-sim-*` are build-time only. `wasm32` is now a
-    # producible build target (its ASSET platform is `any`).
+    # default matrix). `wasm32` is a producible build target (ASSET `any`).
+    # The simulator slugs are producible BUILD targets but stay in
+    # BUILD_STAGE_ONLY: they never produce a standalone asset and are merged
+    # into the single `ios-arm64` XCFramework (Architecture §3.1).
     "ios-arm64", "android-arm64", "ohos-arm64", "wasm32",
+    "ios-sim-arm64", "ios-sim-x64",
 )
 
 
@@ -757,6 +770,8 @@ def _rust_triple(platform_slug):
         return ""
     if platform_slug == WASM_PLATFORM:
         return WASM_TRIPLE
+    if platform_slug in IOS_SIM_TRIPLES:
+        return IOS_SIM_TRIPLES[platform_slug]
     os_name, _, arch = platform_slug.partition("-")
     return {
         ("darwin", "x64"): "x86_64-apple-darwin",
@@ -997,6 +1012,72 @@ def _static_lib_names(platform_slug):
     return ("libkylinlogger.a",)
 
 
+def _build_ios_slice(root, platform_slug, config):
+    """Build ONE iOS static archive into `root/slices/<slug>/`.
+
+    Simulator slugs are build-stage only: this helper stages a slice for the
+    XCFramework and deliberately produces NO standalone `.tar.gz` asset
+    (Architecture §3.1 / Engine §3).
+    """
+    lib = _build_core(root / "obj" / "cargo", platform_slug, config)
+    static = lib.parent / IOS_STATIC_LIB
+    if not static.is_file():
+        fail("iOS static library missing for '%s' at %s" % (platform_slug, static))
+    dest = root / "slices" / platform_slug
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(str(static), str(dest / IOS_STATIC_LIB))
+    log("  iOS slice: %s -> %s" % (platform_slug, dest / IOS_STATIC_LIB))
+    return dest / IOS_STATIC_LIB
+
+
+def _build_ios_sim_slice(root, platform_slug, config, version):
+    """`--platform ios-sim-*`: produce the slice, never a standalone asset."""
+    if DRY_RUN:
+        log("  [dry-run] would stage the %s iOS simulator slice" % platform_slug)
+        return
+    _build_ios_slice(root, platform_slug, config)
+
+
+def _assemble_ios_xcframework(root, stage, config):
+    """Merge device + BOTH simulator slices into ONE XCFramework bundle.
+
+    The bundle is staged as a directory tree INSIDE the `ios-arm64` asset,
+    because `package` can collect files only (a `.xcframework` is a bundle).
+    Fails loudly on a missing slice or a missing Apple toolchain — a
+    device-only XCFramework must never be published as if it were complete.
+    """
+    if DRY_RUN:
+        log("  [dry-run] would assemble the device+simulator XCFramework")
+        return
+    for slug in IOS_SIM_SLUGS:
+        _build_ios_slice(root, slug, config)
+    slices = {IOS_DEVICE_SLUG: root / "lib" / IOS_STATIC_LIB}
+    slices.update({slug: root / "slices" / slug / IOS_STATIC_LIB
+                   for slug in IOS_SIM_SLUGS})
+    missing = [str(path) for path in slices.values() if not path.is_file()]
+    if missing:
+        fail("required iOS slice(s) missing: %s" % ", ".join(missing))
+    xcodebuild = shutil.which("xcodebuild")
+    lipo = shutil.which("lipo")
+    if not xcodebuild or not lipo:
+        fail("Apple toolchain missing (xcodebuild=%s, lipo=%s) — cannot assemble "
+             "the device+simulator XCFramework" % (xcodebuild, lipo))
+    sim_fat = root / "slices" / "libkylinlogger-sim.a"
+    _run([lipo, "-create", *[str(slices[slug]) for slug in IOS_SIM_SLUGS],
+          "-output", str(sim_fat)])
+    out = stage / "xcframework" / "KylinLogger.xcframework"
+    if out.exists():
+        rmtree(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _run([xcodebuild, "-create-xcframework",
+          "-library", str(slices[IOS_DEVICE_SLUG]), "-headers", str(INCLUDE_DIR),
+          "-library", str(sim_fat), "-headers", str(INCLUDE_DIR),
+          "-output", str(out)])
+    if not (out / "Info.plist").is_file():
+        fail("XCFramework assembly produced no Info.plist at %s" % out)
+    log("  XCFramework: device + both simulator slices -> %s" % out)
+
+
 def _build_core_package(root, platform_slug, config, version):
     """`--lang rust`: build the native core -> `<product>-<version>-<platform>.tar.gz`."""
     if DRY_RUN:
@@ -1011,6 +1092,9 @@ def _build_core_package(root, platform_slug, config, version):
              "--platform any; pass an <os>-<arch> slug (e.g. windows-x64)")
     if platform_slug == WASM_PLATFORM:
         _build_wasm_core_package(root, config, version)
+        return
+    if platform_slug in IOS_SIM_SLUGS:
+        _build_ios_sim_slice(root, platform_slug, config, version)
         return
     lib = _build_core(root / "obj" / "cargo", platform_slug, config)
     # The dynamic library plus whatever link-time siblings cargo produced
@@ -1032,6 +1116,10 @@ def _build_core_package(root, platform_slug, config, version):
         shutil.copy2(str(item), str(destination / item.name))
     if INCLUDE_DIR.is_dir():
         shutil.copytree(str(INCLUDE_DIR), str(stage / "include"), dirs_exist_ok=True)
+    if platform_slug == IOS_DEVICE_SLUG:
+        # The single iOS asset carries device AND simulator slices in one
+        # XCFramework — never a standalone simulator asset (Architecture §3.1).
+        _assemble_ios_xcframework(root, stage, config)
     _copy_metadata(stage, version, platform_slug)
     _tar_tree(stage, root / "pkg" / asset_name(version, platform_slug, ".tar.gz"))
 

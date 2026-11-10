@@ -67,7 +67,11 @@ steps:
       - python3 "$SCRIPT" build --platform darwin-x64 --lang rust --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
       # ── Mobile slices the default release matrix requires (Engine §3) ─────────
-      # ios-arm64: staticlib slice, cross-built from this macOS agent.
+      # ios-arm64: staticlib slice, cross-built from this macOS agent. build.py
+      # now also builds BOTH simulator slices and merges them into the single
+      # XCFramework, so all three Rust targets (and Xcode's xcodebuild/lipo)
+      # must be present on this agent.
+      - rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
       # android-arm64: NDK. build.py HARD-FAILS without cargo-ndk + ANDROID_NDK_HOME, so
