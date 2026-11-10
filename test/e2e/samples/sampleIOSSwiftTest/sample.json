@@ -1,0 +1,24 @@
+{
+  "name": "sampleIOSSwiftTest",
+  "lang": "swift",
+  "status": "definition-only",
+  "simulator_runner": "pending-provisioning",
+  "platforms": ["ios-arm64"],
+  "requires": ["xcodebuild", "xcrun"],
+  "consumes": [
+    "kylinlogger-v0.1.0-ios-arm64.tar.gz",
+    "kylinlogger-v0.1.0-swift-any.tar.gz"
+  ],
+  "shared_cases": "test/e2e/cases/catalog.json",
+  "result": "results.json",
+  "environment_report": "environment.json",
+  "copy": [],
+  "build": [["swift", "build", "--package-path", "."]],
+  "run": ["xcodebuild", "test", "-scheme", "KylinLoggerIOSSwift", "-destination", "platform=iOS Simulator"],
+  "repeat": 1,
+  "timeout": 900,
+  "passes": [
+    { "name": "simulator-arm64", "destination": "platform=iOS Simulator,arch=arm64" },
+    { "name": "simulator-x86_64", "destination": "platform=iOS Simulator,arch=x86_64" }
+  ]
+}

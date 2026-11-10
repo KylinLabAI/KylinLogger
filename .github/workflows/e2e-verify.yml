@@ -21,6 +21,8 @@
 #   ios-slices   the ios-arm64 asset on macOS with an XCFramework carrying the
 #                device AND both simulator slices; build.py owns all slice builds
 #                and the `xcodebuild` assembly, this job only asserts the result.
+#   e2e-ios-arm64  strict asset + contract gate for the three iOS consumer apps
+#                (TODO-005); simulator execution is a provisioning follow-up.
 #   e2e-android  android-x64 on an x86_64 emulator (API 35) via
 #                KYLIN_E2E_PLATFORM. The mask cases report SKIP: the published
 #                KylinMask package has no android-x64 slot — a hard limit, see
@@ -29,9 +31,10 @@
 # HARD LIMITS this workflow CANNOT cover
 #   ohos-arm64   needs a HarmonyOS device or emulator image (self-hosted runner),
 #                otherwise the cell stays open.
-#   iOS samples  the simulator SLICES are now producible (TODO-004), but the
-#                three simulator-linked sample apps are still missing (TODO-005)
-#                and need an attached simulator destination to actually run.
+#   iOS samples  the three simulator-linked app DEFINITIONS now exist
+#                (TODO-005) and the e2e-ios-arm64 cell proves their asset and
+#                report contracts. Booting a simulator and running their
+#                XCTest/Flutter destinations still needs runner provisioning.
 name: E2E verification (dispatchable)
 
 on:
@@ -349,6 +352,74 @@ jobs:
         with:
           name: e2e-report-android-x64
           path: ${{ runner.temp }}/e2e-report-android-x64.json
+          retention-days: 7
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # iOS cell (P4 / the three iOS sample apps from TODO-005). This is the
+  # STRICT ASSET + CONTRACT gate: build.py produces the published ios-arm64
+  # XCFramework, the three consumer app definitions are verified against the
+  # shared case/report contract, and collect.py is proven to fail closed.
+  # Booting an iOS Simulator and running the XCTest / Flutter destinations
+  # needs runner provisioning and is an explicit follow-up — it is NOT faked
+  # with a green placeholder step. The three thin wrapper assets each app
+  # declares are installed by that future simulator runner.
+  # ------------------------------------------------------------------
+  e2e-ios-arm64:
+    name: E2E iOS cell (assets + contracts)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.REF }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Build the published iOS asset (script-owned, ONE invocation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" build --platform ios-arm64 --lang rust --strict --allow-cross
+          "$PY" "$SCRIPT" package --platform ios-arm64 --strict --allow-cross
+      - name: Install the published asset into the three consumer apps
+        shell: bash
+        run: |
+          set -euo pipefail
+          for app in sampleIOSSwiftTest sampleIOSCppTest sampleIOSDartTest; do
+            dest="test/e2e/samples/$app/vendor"
+            mkdir -p "$dest"
+            tar xzf build/dist/*-ios-arm64.tar.gz -C "$dest"
+            cp test/e2e/cases/catalog.json "test/e2e/samples/$app/cases.json"
+          done
+          test -f "test/e2e/samples/sampleIOSSwiftTest/vendor/xcframework/KylinLogger.xcframework/Info.plist"
+      - name: Assert the merged XCFramework and the app/report contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          fw="test/e2e/samples/sampleIOSSwiftTest/vendor/xcframework/KylinLogger.xcframework"
+          plist="$(plutil -p "$fw/Info.plist")"
+          printf '%s\n' "$plist" | grep -q simulator
+          python3 -m unittest discover -s test/unit -p test_ios_samples.py -v
+      - name: Prove the shared report collector fails closed on an empty run
+        shell: bash
+        run: |
+          set -euo pipefail
+          if python3 test/e2e/samples/ios-shared/collect.py \
+              --catalog test/e2e/cases/catalog.json \
+              --out "${RUNNER_TEMP}/ios-negative.json"; then
+            echo "::error::collector accepted a run with zero measured apps"
+            exit 1
+          fi
+      - name: Upload the iOS asset
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-ios-cell
+          path: build/dist/*-ios-arm64.tar.gz
           retention-days: 7
           if-no-files-found: error
 
