@@ -75,6 +75,14 @@ PLATFORM_SLUGS = (
 # Engine §3 "build-time vs publish-time": these slugs are used only for directories and the matrix, never in asset names
 BUILD_STAGE_ONLY = ("wasm32", "ios-sim-x64", "ios-sim-arm64")
 
+# wasm32 is a build-stage slug but IS a producible target: `build --platform
+# wasm32` compiles the same Rust core for the browser. WASM carries no os/arch,
+# so its publishable asset is platform-independent (`any`) per Architecture §3 —
+# the build-stage slug must never enter an asset name.
+WASM_PLATFORM = "wasm32"
+WASM_TRIPLE = "wasm32-unknown-unknown"
+WASM_ASSET_PLATFORM = "any"
+
 # Engine §3: host → target matrix (the SOLE authoritative matrix — "if any document
 # disagrees with the set of buildable targets given here, this table wins"). Keep the
 # three rows byte-faithful to the table:
@@ -626,17 +634,20 @@ WRAPPER_IGNORE = ("node_modules", ".dart_tool", "target", "build", "__pycache__"
 # gate on top of it. KylinLogger's native core is built for the desktop OSes CI has
 # native runners for, plus the three mobile slices of the default release matrix
 # (Engine §3); `any` (the runtime-loaded bindings) is host-independent.
-# A slug inside the envelope but outside this set (e.g. `android-x64`, `wasm32`,
+# A slug inside the envelope but outside this set (e.g. `android-x64`,
 # `ios-sim-x64`) dies at argument time with a one-line reason instead of mid-build
-# at a missing linker.
+# at a missing linker. `wasm32` IS producible now: the core compiles for the
+# browser (TODO-002) and its package is addressed as `any`, while `wasm32` stays
+# a build-stage slug that never enters an asset name.
 PRODUCIBLE_SLUGS = (
     "any", "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64", "windows-x64",
     # Mobile slices of the DEFAULT release matrix (Engine §3). Previously absent, which
     # is why pre-releases shipped desktop-only: `_assert_producible` rejects any slug
     # outside this set at ARGUMENT time, so ios/android/ohos could never be built.
     # `windows-arm64` stays OUT (org policy — a valid slug, never in the
-    # default matrix), and `wasm32` / `ios-sim-*` are build-time only.
-    "ios-arm64", "android-arm64", "ohos-arm64",
+    # default matrix), and `ios-sim-*` are build-time only. `wasm32` is now a
+    # producible build target (its ASSET platform is `any`).
+    "ios-arm64", "android-arm64", "ohos-arm64", "wasm32",
 )
 
 
@@ -738,6 +749,8 @@ def _rust_triple(platform_slug):
     """
     if platform_slug == "any":
         return ""
+    if platform_slug == WASM_PLATFORM:
+        return WASM_TRIPLE
     os_name, _, arch = platform_slug.partition("-")
     return {
         ("darwin", "x64"): "x86_64-apple-darwin",
@@ -837,6 +850,8 @@ def _core_lib_names(platform_slug=None):
     (and would then mis-name the staged package). The other spellings are kept as a
     fallback for directories populated by hand.
     """
+    if platform_slug == WASM_PLATFORM:
+        return ("kylinlogger.wasm",)
     os_name = (platform_slug or "").partition("-")[0] or host_key()
     if os_name == "any":
         os_name = host_key()
@@ -988,6 +1003,9 @@ def _build_core_package(root, platform_slug, config, version):
         # and publish derives the store slot from the filename (PackageConfig §2).
         fail("--lang rust builds the platform-specific native core and cannot target "
              "--platform any; pass an <os>-<arch> slug (e.g. windows-x64)")
+    if platform_slug == WASM_PLATFORM:
+        _build_wasm_core_package(root, config, version)
+        return
     lib = _build_core(root / "obj" / "cargo", platform_slug, config)
     # The dynamic library plus whatever link-time siblings cargo produced
     # (staticlib `.a` / import lib `.dll.lib`) — the SDK must ship both.
@@ -1010,6 +1028,35 @@ def _build_core_package(root, platform_slug, config, version):
         shutil.copytree(str(INCLUDE_DIR), str(stage / "include"), dirs_exist_ok=True)
     _copy_metadata(stage, version, platform_slug)
     _tar_tree(stage, root / "pkg" / asset_name(version, platform_slug, ".tar.gz"))
+
+
+def _build_wasm_core_package(root, config, version):
+    """`--platform wasm32`: build the SAME Rust core for the browser.
+
+    No pure-language reimplementation and no second core: `_build_core()` runs
+    with the wasm32 target triple. WASM carries no os/arch, so the publishable
+    asset is addressed as `any` (Architecture §3); `wasm32` stays a build-stage
+    slug and never enters an asset name (Engine §3).
+    """
+    lib = _build_core(root / "obj" / "cargo", WASM_PLATFORM, config)
+    libs = [lib]
+    for name in _static_lib_names(WASM_PLATFORM):
+        sibling = lib.parent / name
+        if sibling.is_file():
+            libs.append(sibling)
+    (root / "lib").mkdir(parents=True, exist_ok=True)
+    stage = root / "stage"
+    destination = stage / "lib" / WASM_PLATFORM
+    destination.mkdir(parents=True, exist_ok=True)
+    for item in libs:
+        shutil.copy2(str(item), str(root / "lib" / item.name))
+        shutil.copy2(str(item), str(destination / item.name))
+    if INCLUDE_DIR.is_dir():
+        shutil.copytree(str(INCLUDE_DIR), str(stage / "include"), dirs_exist_ok=True)
+    _copy_metadata(stage, version, WASM_ASSET_PLATFORM)
+    target = root / "pkg" / asset_name(version, WASM_ASSET_PLATFORM, ".tar.gz")
+    _tar_tree(stage, target)
+    log("  wasm32 core artifact: %s -> %s" % (lib.name, target.name))
 
 
 def _build_binding(lang, root, platform_slug, config, version, strict=False):
@@ -1274,6 +1321,14 @@ def run_step(lang, phase, root, platform_slug, config, version="", strict=False)
     verify or produce a declared piece fails instead of silently no-oping.
     """
     _assert_producible(platform_slug)
+    if phase == "test" and platform_slug == WASM_PLATFORM:
+        # wasm32 is producible for `build`, but there is no browser-hosted test
+        # runner yet: `_test_rust` would try to dlopen a `.wasm` on the HOST.
+        # Refuse the impossible combination instead of a green-but-broken smoke
+        # (TODO-003 owns the headless-browser E2E cell).
+        _skip("no wasm32 test runner yet — use `build --platform wasm32`; "
+              "the browser E2E cell is TODO-003", strict)
+        return
     if phase == "build":
         if lang == "rust":
             _build_core_package(root, platform_slug, config, version)

@@ -374,3 +374,22 @@ threading convention; any change to an existing exported signature requires a
 major bump plus a new reviewed case-set version. Adding a length-carrying string
 entry point is such a contract change and is deliberately not smuggled in as a
 silent signature edit.
+
+## wasm32 core target
+
+`wasm32` is a **build-stage** slug in `BUILD_STAGE_ONLY` but is now also a
+member of `PRODUCIBLE_SLUGS`, so the single build entry can produce the browser
+core:
+
+```bash
+python scripts/build.py build   --platform wasm32 --lang rust --strict --allow-cross
+python scripts/build.py package --platform wasm32 --strict --allow-cross
+```
+
+`_rust_triple("wasm32")` resolves `wasm32-unknown-unknown` and `_build_core()`
+compiles the **same** Rust core (no pure-language reimplementation). WASM has no
+os/arch, so the publishable asset is addressed as `any`
+(`<product>-<version>-any.tar.gz`, containing `lib/wasm32/kylinlogger.wasm`);
+the build-stage slug never enters an asset name. Host-only seams are cfg-gated
+in `core/` — see [`core/README.md`](../core/README.md).
+`test/unit/test_wasm_target.py` freezes the registration and the cfg seams.

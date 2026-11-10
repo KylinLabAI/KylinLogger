@@ -1,44 +1,50 @@
-# wrappers/jslite — BLOCKED (no WASM core yet)
+# wrappers/jslite — core prerequisite delivered; wrapper = TODO-003
+
+> Status update 2026-11-10 (TODO-002): the WebAssembly core port is delivered.
+> `python scripts/build.py build --platform wasm32 --lang rust --strict --allow-cross`
+> now produces `lib/wasm32/kylinlogger.wasm` inside the platform-independent
+> `...-any.tar.gz` asset. The measured blocker chain below is kept as history.
 
 `js-lite` (browser / any JS engine, zero-dependency) requires the core to run
-**inside** the JS engine. The current core is a native Rust `cdylib` that:
+**inside** the JS engine. The remaining work — a thin WASM-backed wrapper with no
+pure-JS fallback, the browser sample app and the headless-browser CI cell — is
+tracked by **TODO-003** and deliberately not added by the core-port task.
 
-- spawns a drain **thread** (`core/src/async_queue.rs`), and
-- uses OS threads + filesystem I/O — neither exists in a browser.
+Until TODO-003 lands there is still no `jslite` wrapper and `js-lite` stays
+**not declared** in `scripts/build.py`'s `LANGS` — a binding that can produce no
+asset must never be reported as green.
 
-To ship `jslite`, the core must first be built for **WebAssembly**
-(`wasm32-*`) with a threading-free async path (no `std::thread`, no direct fs).
-That is a core change, tracked as a follow-up.
+## Measured blocker chain (2026-11-08, `win-x64`) — historical
 
-Until then there is no `jslite` wrapper and `js-lite` is deliberately **not
-declared** in `scripts/build.py`'s `LANGS` — a binding that can produce no asset
-must never be reported as green.
-
-## Measured blocker chain (2026-11-08, `win-x64`)
-
-Both WebAssembly targets install and resolve every dependency; the failure is in
-the core's own source, so no jslite wrapper can exist until the core is ported.
+Both WebAssembly targets installed and resolved every dependency; the failure
+was in the core's own source, so no jslite wrapper could exist until the core
+was ported.
 
 | Step | Command | Result |
 |---|---|---|
-| 1 | `cargo build --manifest-path core/Cargo.toml --target wasm32-unknown-unknown --release` | `error[E0432]: unresolved imports libloading::Library, libloading::Symbol` at `core/src/redaction_sink.rs:15`; libloading 0.8.9 gates those exports on `#[cfg(any(unix, windows, libloading_docs))]` (`src/lib.rs:52`) |
-| 2 | `rustup target add wasm32-wasip1`, then the same `cargo build --target wasm32-wasip1` | identical E0432 — a WASI shell does not bypass the gate, so it is not a usable intermediate step |
+| 1 | `cargo build --manifest-path core/Cargo.toml --target wasm32-unknown-unknown --release` | `error[E0432]: unresolved imports libloading::Library, libloading::Symbol` at `core/src/redaction_sink.rs:15`; libloading 0.8.9 gates those exports on `#[cfg(any(unix, windows, libloading_docs))]` |
+| 2 | `rustup target add wasm32-wasip1`, then the same `cargo build --target wasm32-wasip1` | identical E0432 — a WASI shell does not bypass the gate |
 
-After the `libloading` seam is cfg-gated, these core sites are the next
-compile/runtime blockers and must be addressed in the same core change:
+The core sites that needed isolating were:
 
-- `core/src/async_queue.rs:76` — `std::thread::Builder::new()` drain worker;
-  `:128` — `std::thread::sleep` inside `flush()`.
-- `core/src/destinations.rs:6,105` — `std::fs` + `OpenOptions` file sink;
-  `core/src/device_id.rs:57` and `core/src/path_resolver.rs:109` —
-  `fs::create_dir_all`; `core/src/redaction_sink.rs:157` —
-  `std::fs::read_to_string`.
+- `core/src/async_queue.rs` — `std::thread::Builder` drain worker and
+  `std::thread::sleep` inside `flush()`.
+- `core/src/destinations.rs`, `core/src/device_id.rs`,
+  `core/src/path_resolver.rs` — filesystem paths; `core/src/redaction_sink.rs`
+  — `std::fs::read_to_string` for the profile.
 
-Required core changes (prerequisite, outside this plan's code scope): cfg-gate
-the KylinMask loader seam, replace the drain thread with a pump/poll entry point
-the JS host drives, and route file I/O through a host-provided sink. Only then
-can `wasm32-unknown-unknown` be added to `scripts/build.py` and the Playwright
-sample (`sampleWebJsLiteTest`) follow.
+## Resolution (TODO-002)
 
-Status: **blocked on the core port** — the blocker is measured above, not
-assumed.
+- `libloading` is now a `cfg(not(target_arch = "wasm32"))` dependency and the
+  KylinMask loader lives in a cfg-gated `native` module; on wasm32 the redactor
+  is permanently fail-closed (`***`), never a raw fallback.
+- `async_queue.rs` keeps its native drain thread unchanged and adds a
+  thread-free synchronous drain driven by the host on wasm32.
+- `wasm32` is registered in `PRODUCIBLE_SLUGS` and mapped to
+  `wasm32-unknown-unknown` in `scripts/build.py`; its asset is addressed as
+  `any` per the Kylin SDK architecture §3.
+- `std::fs` and `SystemTime` compile for wasm32 but have no browser backing:
+  a host-provided clock/sink is part of TODO-003's wrapper work, not this port.
+
+Status: **core port DONE (TODO-002); wrapper still absent (TODO-003)**. The
+historical blocker was measured above, not assumed.
