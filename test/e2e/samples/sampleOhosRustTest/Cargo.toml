@@ -1,0 +1,13 @@
+[package]
+name = "sample-ohos-rust-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Published `kylinlogger-<version>-rust-any.tar.gz`, extracted by the future
+# self-hosted device runner. Never a path into the SDK repository's wrappers/.
+kylinlogger = { path = "vendor/wrappers/rust" }

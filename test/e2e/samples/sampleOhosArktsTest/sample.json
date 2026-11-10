@@ -1,0 +1,23 @@
+{
+  "name": "sampleOhosArktsTest",
+  "lang": "arkts",
+  "platforms": ["ohos-arm64"],
+  "requires": ["hvigorw", "ohpm", "hdc"],
+  "consumes": [
+    "kylinlogger-v0.1.0-ohos-arm64.tar.gz",
+    "kylinlogger-v0.1.0-arkts-ohos-arm64.tgz"
+  ],
+  "shared_cases": "test/e2e/cases/catalog.json",
+  "result": "results.json",
+  "environment_report": "environment.json",
+  "status": "definition-only",
+  "device_runner": "pending-provisioning",
+  "copy": [],
+  "build": [["hvigorw", "assembleHap", "--mode", "module", "-p", "product=default"]],
+  "run": ["hdc", "shell", "aa", "test", "-b", "ai.kylinlab.sampleohosarktstest"],
+  "repeat": 1,
+  "timeout": 900,
+  "passes": [
+    { "name": "device-arm64", "destination": "ohos-arm64 device" }
+  ]
+}

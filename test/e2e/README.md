@@ -59,10 +59,18 @@ repo-only standards task's `Scope → OUT` (no CI triggering, no release publish
 Omissions recorded here so no cell is silently dropped:
 
 - Platform-primary cells missing as independent consumer projects: P2
-  `sampleMacNodeTest` (macOS/Node), P3 `sampleLinuxCppTest` (Linux/C++) and P6
-  `sampleOhosArkTSTest` (OHOS: TODO-006). P1 (Windows/Go) and P5
-  (Android/Kotlin) have harness samples today but still resolve local build
-  bytes rather than published artifacts.
+  `sampleMacNodeTest` (macOS/Node) and P3 `sampleLinuxCppTest` (Linux/C++).
+  P1 (Windows/Go) and P5 (Android/Kotlin) have harness samples today but still
+  resolve local build bytes rather than published artifacts.
+- P6 now has all three OHOS consumer app definitions (TODO-006):
+  `sampleOhosArktsTest`, `sampleOhosCppTest` and `sampleOhosRustTest`. They
+  consume only published OHOS/wrapper assets, reuse the single shared case
+  catalog and emit the same flat shared report rows (with digests) through
+  `ohos-shared/collect.py`. `e2e-ohos-arm64` is the strict asset + contract
+  cell on the self-hosted OHOS agent; each `sample.json` marks
+  `"device_runner": "pending-provisioning"` because running them needs an
+  attached HarmonyOS device plus DevEco/Hvigor/ohpm provisioning. No device
+  run is claimed.
 - P4 now has all three iOS consumer app definitions (TODO-005):
   `sampleIOSSwiftTest`, `sampleIOSCppTest` and `sampleIOSDartTest`. They resolve
   only published assets, reuse the single shared case catalog and emit rows in

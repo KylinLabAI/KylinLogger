@@ -1,0 +1,23 @@
+{
+  "name": "sampleOhosRustTest",
+  "lang": "rust",
+  "platforms": ["ohos-arm64"],
+  "requires": ["cargo", "hvigorw", "hdc"],
+  "consumes": [
+    "kylinlogger-v0.1.0-ohos-arm64.tar.gz",
+    "kylinlogger-v0.1.0-rust-any.tar.gz"
+  ],
+  "shared_cases": "test/e2e/cases/catalog.json",
+  "result": "results.json",
+  "environment_report": "environment.json",
+  "status": "definition-only",
+  "device_runner": "pending-provisioning",
+  "copy": [],
+  "build": [["cargo", "build", "--release", "--target", "aarch64-unknown-linux-ohos"]],
+  "run": ["hdc", "shell", "aa", "test", "-b", "ai.kylinlab.sampleohosrusttest"],
+  "repeat": 1,
+  "timeout": 900,
+  "passes": [
+    { "name": "device-arm64", "destination": "ohos-arm64 device" }
+  ]
+}
