@@ -18,7 +18,7 @@ management. All behavior lives in [`../core`](../core) and is reached through
 | [`kotlin/`](kotlin/) | Kotlin/JVM facade over the Java wrapper (FFM on desktop, JNI on Android) | ✅ verified (`sampleWinKotlinTest`, `sampleAndroidKotlinTest`) |
 | [`swift/`](swift/) | C interop (SwiftPM `KylinLoggerC` module) | ✅ verified (`sampleWinSwiftTest`) |
 | [`arkts/`](arkts/) | NAPI bridge + ArkTS facade, packaged as an `.har` | 📦 HAR build verified; runtime pending a HarmonyOS device |
-| [`jslite/`](jslite/) | — | **blocked**: needs a WASM core build (see its README) |
+| [`jslite/`](jslite/) | WASM linear-memory glue over the C ABI (`WebAssembly.instantiate`) | ✅ offline E2E green (`build.py test --lang js-lite --strict`); headless-browser run pending provisioning |
 
 > Directory names follow the repo's legacy naming: `ts` ≡ standard `wrappers/node`,
 > `jslite` ≡ standard `wrappers/js-lite`.

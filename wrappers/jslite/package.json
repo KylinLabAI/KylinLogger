@@ -1,0 +1,22 @@
+{
+  "name": "@kylinlab/kylinlogger-jslite",
+  "version": "0.1.0",
+  "description": "KylinLogger thin browser wrapper (WASM glue over the core C ABI; no business logic, no pure-JS fallback).",
+  "type": "module",
+  "exports": {
+    ".": {
+      "browser": "./src/index.mjs",
+      "node": "./src/index.mjs",
+      "default": "./src/index.mjs"
+    }
+  },
+  "files": [
+    "src/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://gitee.com/KylinLab/KylinLogger"
+}

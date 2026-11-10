@@ -1,50 +1,79 @@
-# wrappers/jslite — core prerequisite delivered; wrapper = TODO-003
+# wrappers/jslite — browser / js-lite wrapper (WASM)
 
-> Status update 2026-11-10 (TODO-002): the WebAssembly core port is delivered.
-> `python scripts/build.py build --platform wasm32 --lang rust --strict --allow-cross`
-> now produces `lib/wasm32/kylinlogger.wasm` inside the platform-independent
-> `...-any.tar.gz` asset. The measured blocker chain below is kept as history.
+A thin ESM wrapper over the **WASM build of the same Rust core**. It contains
+only string marshalling into the module's linear memory, handle lifecycle and
+C-ABI error-code → `KylinLoggerError` mapping. All logging behaviour lives in
+`core/` (`kylin-sdk-architecture.md` §2 / §4).
 
-`js-lite` (browser / any JS engine, zero-dependency) requires the core to run
-**inside** the JS engine. The remaining work — a thin WASM-backed wrapper with no
-pure-JS fallback, the browser sample app and the headless-browser CI cell — is
-tracked by **TODO-003** and deliberately not added by the core-port task.
+**No pure-JS fallback.** `loadCore()` throws `KylinLoggerError` when the WASM URL
+is missing, the bytes cannot be fetched/instantiated, or the module does not
+export `memory` plus all 13 symbols of the stable C ABI declared in
+`include/kylinlogger.h`. A missing or unloadable native core is a hard error,
+never a cue to reimplement core logic in JavaScript.
 
-Until TODO-003 lands there is still no `jslite` wrapper and `js-lite` stays
-**not declared** in `scripts/build.py`'s `LANGS` — a binding that can produce no
-asset must never be reported as green.
+## Public surface
 
-## Measured blocker chain (2026-11-08, `win-x64`) — historical
+```js
+import { loadCore } from '@kylinlab/kylinlogger-jslite';
 
-Both WebAssembly targets installed and resolved every dependency; the failure
-was in the core's own source, so no jslite wrapper could exist until the core
-was ported.
+const core = await loadCore({ wasmUrl: './wasm/kylinlogger.wasm' });
+console.log(core.version(), core.propagationHeader(), core.nativeLoaded);
+const logger = core.create({ service: 'my-app', level: 'info' });
+logger.log('info', 'component', 'hello', { user_id: 42 });
+logger.flush();
+logger.destroy();
+```
 
-| Step | Command | Result |
-|---|---|---|
-| 1 | `cargo build --manifest-path core/Cargo.toml --target wasm32-unknown-unknown --release` | `error[E0432]: unresolved imports libloading::Library, libloading::Symbol` at `core/src/redaction_sink.rs:15`; libloading 0.8.9 gates those exports on `#[cfg(any(unix, windows, libloading_docs))]` |
-| 2 | `rustup target add wasm32-wasip1`, then the same `cargo build --target wasm32-wasip1` | identical E0432 — a WASI shell does not bypass the gate |
+`loadCore()` also accepts a precompiled `WebAssembly.Module`, an injectable
+`fetchImpl` and an `imports` object for offline/test hosts. `KylinLoggerCore`
+offers `version`, `propagationHeader`, `create`, `withTrace` and `nativeLoaded`;
+`KylinLoggerHandle` offers `log`, `setLevel`, `child`, `flush`, `queueDropped`
+and `destroy`.
 
-The core sites that needed isolating were:
+Strings are UTF-8 encoded with an explicit NUL terminator into a reserved 64 KiB
+linear-memory page (ABI v1 uses `const char*`). This is type conversion only —
+no logging policy. Inputs above the arena size are a hard error.
 
-- `core/src/async_queue.rs` — `std::thread::Builder` drain worker and
-  `std::thread::sleep` inside `flush()`.
-- `core/src/destinations.rs`, `core/src/device_id.rs`,
-  `core/src/path_resolver.rs` — filesystem paths; `core/src/redaction_sink.rs`
-  — `std::fs::read_to_string` for the profile.
+## Asset and versioning
 
-## Resolution (TODO-002)
+`package.json` declares the `browser` (and `node`) export condition and carries
+the same version as the core. `scripts/build.py --lang js-lite` stages this
+wrapper plus `wasm/kylinlogger.wasm` (compiled from the SAME Rust core) into
+`kylinlogger-<version>-jslite-any.tar.gz`; WASM is platform-independent, so the
+asset is addressed as `any` (Architecture §3). The `test/` folder is excluded
+from published bytes.
 
-- `libloading` is now a `cfg(not(target_arch = "wasm32"))` dependency and the
-  KylinMask loader lives in a cfg-gated `native` module; on wasm32 the redactor
-  is permanently fail-closed (`***`), never a raw fallback.
-- `async_queue.rs` keeps its native drain thread unchanged and adds a
-  thread-free synchronous drain driven by the host on wasm32.
-- `wasm32` is registered in `PRODUCIBLE_SLUGS` and mapped to
-  `wasm32-unknown-unknown` in `scripts/build.py`; its asset is addressed as
-  `any` per the Kylin SDK architecture §3.
-- `std::fs` and `SystemTime` compile for wasm32 but have no browser backing:
-  a host-provided clock/sink is part of TODO-003's wrapper work, not this port.
+## Offline verification
 
-Status: **core port DONE (TODO-002); wrapper still absent (TODO-003)**. The
-historical blocker was measured above, not assumed.
+```bash
+python3 scripts/build.py test --lang js-lite --strict
+```
+
+That script-owned gate runs `node --test wrappers/jslite/test/offline.mjs`:
+native-load assertion, C ABI identity, create/use/destroy lifecycle, UTF-8
+string marshalling, and hard-failure on a missing/unloadable/incomplete core.
+Under `--strict` the gate **refuses to run** unless a real
+`build/wasm32/<config>/lib/kylinlogger.wasm` exists (produced by
+`build --platform wasm32 --lang rust --strict`), so the real-core case can
+never be silently skipped. It then exercises the same public API against the
+**real** WASM bytes. There is no npm `test` script in the published package —
+`test/` is excluded from the asset; `build.py` is the single entry point.
+
+`test/e2e/samples/sampleMacWasmTest/` is the CLI-first browser sample: it
+resolves only the installed published asset through an import map, emits a
+canonical `results` payload plus a separate environment report, and returns
+exit 0/1/2. `.github/workflows/e2e-verify.yml`'s `e2e-web` job drives it under
+`--strict`.
+
+## Known limitations / follow-ups
+
+- The wasm32 core currently has no browser host clock or sink: `std::fs` and
+  `SystemTime` compile but `log()` traps in a bare `wasm32-unknown-unknown`
+  runtime. The offline E2E therefore exercises the string-free C ABI subset
+  (identity + lifecycle); the full shared C01..C09 case set needs a
+  host-provided clock/sink (TODO-001 / a follow-up core task).
+- A true headless-browser run across Chromium, Firefox and WebKit (Playwright)
+  still needs browser provisioning; this task delivers the app + the
+  script-owned strict CI cell, not a triggered CI run or a published release.
+- Shared reviewed goldens and byte-identical cross-language parity for the
+  browser cell are part of the E2E-matrix work, not this wrapper.

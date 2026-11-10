@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>KylinLogger browser E2E — sampleMacWasmTest</title>
+  <!-- The installed, published jslite-any asset is the ONLY dependency. No
+       core/ source, no internal include/, no build/ path, no repo shortcut. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "@kylinlab/kylinlogger-jslite": "./vendor/kylinlogger-jslite/wrappers/jslite/src/index.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <pre id="out">running…</pre>
+  <script type="module">
+    import { loadCore } from '@kylinlab/kylinlogger-jslite';
+    import { runCases } from './sample.mjs';
+
+    const negative = new URLSearchParams(location.search).has('negative');
+    const { exitCode } = await runCases({
+      load: (options) => loadCore(options),
+      wasmUrl: './vendor/kylinlogger-jslite/wasm/kylinlogger.wasm',
+      negative,
+      writeReport: (results, environment) => {
+        document.getElementById('out').textContent =
+          JSON.stringify({ results, environment }, null, 2);
+        document.body.dataset.results = JSON.stringify(results);
+      },
+    });
+    // Unambiguous pass/fail for the headless-browser harness to collect.
+    document.body.dataset.exitCode = String(exitCode);
+  </script>
+</body>
+</html>
