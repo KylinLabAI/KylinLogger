@@ -18,9 +18,9 @@
 #                those two columns.
 #   e2e-parity   all four reports fed to `run-core.sh --parity` — one language
 #                must emit ONE digest per parity case on every OS.
-#   ios-slices   the ios-arm64 core slice + XCFramework on macOS, architecture
-#                asserted with `file`/`lipo` (no Apple toolchain exists on the
-#                dev host).
+#   ios-slices   the ios-arm64 asset on macOS with an XCFramework carrying the
+#                device AND both simulator slices; build.py owns all slice builds
+#                and the `xcodebuild` assembly, this job only asserts the result.
 #   e2e-android  android-x64 on an x86_64 emulator (API 35) via
 #                KYLIN_E2E_PLATFORM. The mask cases report SKIP: the published
 #                KylinMask package has no android-x64 slot — a hard limit, see
@@ -29,10 +29,9 @@
 # HARD LIMITS this workflow CANNOT cover
 #   ohos-arm64   needs a HarmonyOS device or emulator image (self-hosted runner),
 #                otherwise the cell stays open.
-#   iOS samples  ios-sim-x64 / ios-sim-arm64 are BUILD_STAGE_ONLY in
-#                scripts/build.py and absent from PRODUCIBLE_SLUGS, so no
-#                simulator-linked sample can be built; the device slice and its
-#                XCFramework are the furthest the current build can go.
+#   iOS samples  the simulator SLICES are now producible (TODO-004), but the
+#                three simulator-linked sample apps are still missing (TODO-005)
+#                and need an attached simulator destination to actually run.
 name: E2E verification (dispatchable)
 
 on:
@@ -222,10 +221,9 @@ jobs:
           test/e2e/run-core.sh --parity "${files[@]}"
 
   # ------------------------------------------------------------------
-  # iOS slices — the only macOS-only deliverable that cannot be produced on
-  # the Windows dev host. `build.py` owns the slice; the XCFramework is
-  # assembled here because `package` can never stage a bundle DIRECTORY
-  # (scripts/build.py ZIP_EXTS note).
+  # iOS slices — macOS-only deliverable. `build.py` now owns ALL THREE slice
+  # builds and the XCFramework assembly (TODO-004); this job is thin
+  # orchestration and only asserts the produced asset.
   # ------------------------------------------------------------------
   ios-slices:
     name: iOS slices + XCFramework (macOS)
@@ -239,44 +237,50 @@ jobs:
           python-version: '3.x'
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - name: Restore build cache
         uses: actions/cache@v4
         with:
           path: build/.cache
           key: build-cache-ios-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: build-cache-ios-
-      - name: Build the ios-arm64 slice (script-owned)
+      - name: Build device + simulator slices and the XCFramework (script-owned)
         # ios-arm64 is not the macOS host's native target, so --allow-cross is
-        # explicit (ScriptContract §3.2).
+        # explicit (ScriptContract §3.2). A missing slice or Apple toolchain
+        # fails the build itself; no device-only XCFramework can be published.
         shell: bash
         run: |
           set -euo pipefail
           PY="$(command -v python3 || command -v python)"
           "$PY" "$SCRIPT" build --lang rust --platform ios-arm64 --allow-cross --strict
-      - name: Assert the slice and assemble the XCFramework
+          "$PY" "$SCRIPT" package --platform ios-arm64 --allow-cross --strict
+      - name: Assert the asset carries device AND simulator slices
         shell: bash
         run: |
           set -euo pipefail
-          lib="build/ios-arm64/release/lib/libkylinlogger.a"
-          test -f "$lib" || { echo "::error::$lib missing — build.py did not stage the staticlib"; exit 1; }
-          arch="$(lipo -info "$lib")"
-          echo "$arch"
-          case "$arch" in
-            *arm64*) : ;;
-            *) echo "::error::ios-arm64 slice is not an arm64 archive: $arch"; exit 1 ;;
-          esac
-          # Device slice only: ios-sim-* are BUILD_STAGE_ONLY in build.py.
-          mkdir -p build/xcframework
-          xcodebuild -create-xcframework \
-            -library "$lib" \
-            -headers include \
-            -output build/xcframework/KylinLogger.xcframework
-      - name: Upload the XCFramework
+          asset="$(echo build/dist/*-ios-arm64.tar.gz)"
+          test -f "$asset" || { echo "::error::ios-arm64 asset missing"; exit 1; }
+          if compgen -G 'build/dist/*ios-sim*' > /dev/null; then
+            echo "::error::a standalone simulator asset was produced"; exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/ios-asset"
+          tar xzf "$asset" -C "${RUNNER_TEMP}/ios-asset"
+          fw="${RUNNER_TEMP}/ios-asset/xcframework/KylinLogger.xcframework"
+          test -f "$fw/Info.plist" || { echo "::error::no XCFramework Info.plist"; exit 1; }
+          plutil -p "$fw/Info.plist"
+          test -f "$fw/ios-arm64/libkylinlogger.a" || { echo "::error::device slice missing"; exit 1; }
+          test -f "$fw/ios-arm64_x86_64-simulator/libkylinlogger-sim.a" || {
+            echo "::error::simulator slice missing"; exit 1; }
+          # Capture first: `grep -q` closing the pipe early would make pipefail
+          # report a SIGPIPE as a false failure.
+          plist="$(plutil -p "$fw/Info.plist")"
+          printf '%s\n' "$plist" | grep -q simulator || {
+            echo "::error::Info.plist declares no simulator variant"; exit 1; }
+      - name: Upload the iOS asset
         uses: actions/upload-artifact@v4
         with:
-          name: kylinlogger-ios-xcframework
-          path: build/xcframework/KylinLogger.xcframework
+          name: kylinlogger-ios-arm64
+          path: build/dist/*-ios-arm64.tar.gz
           retention-days: 7
           if-no-files-found: error
 

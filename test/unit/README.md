@@ -9,6 +9,7 @@ no toolchain and no shared state.
 | `test_sdk_contract.py :: ManifestContractTest` | the real `ensure_manifest()` consumer tolerates additive manifest fields and keeps the committed pin; the lock carries no `auto` and pins sha256 (Architecture §7.3 / §8) |
 | `test_sdk_contract.py :: AssetSizeGateTest` | the single-asset 2 GiB guard refuses an oversized asset **on the `cmd_package` collection path** (Architecture §7.1) |
 | `test_wasm_target.py` | freezes the wasm32 target registration, the `any` asset-name contract, the produced archive's `lib/wasm32/*.wasm` contents and metadata, the host-smoke guard, and the host-only cfg seams |
+| `test_ios_slices.py` | freezes the two iOS simulator Rust triples, the no-standalone-asset rule, the slice-only build routing and the fail-closed XCFramework assembly gate |
 
 Runner (one entry for this suite):
 

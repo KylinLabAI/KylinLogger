@@ -63,6 +63,9 @@ Omissions recorded here so no cell is silently dropped:
   `sampleIOSSwiftTest` (iOS: TODO-005) and P6 `sampleOhosArkTSTest`
   (OHOS: TODO-006). P1 (Windows/Go) and P5 (Android/Kotlin) have harness samples
   today but still resolve local build bytes rather than published artifacts.
+  P4's prerequisite is now met: TODO-004 made both iOS simulator slices
+  producible and merged device + simulator into the single `ios-arm64`
+  XCFramework; only the three simulator-linked sample apps (TODO-005) remain.
 - Language-primary cells missing: L1 Python, L2 Rust, L3 Java and L4 Dart.
   L5 `sampleMacWasmTest` is now present (TODO-003): a CLI-first browser sample
   with an offline Node host, a `KYLIN_E2E_NEGATIVE=1` no-fallback mode
