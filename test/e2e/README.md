@@ -59,13 +59,20 @@ repo-only standards task's `Scope → OUT` (no CI triggering, no release publish
 Omissions recorded here so no cell is silently dropped:
 
 - Platform-primary cells missing as independent consumer projects: P2
-  `sampleMacNodeTest` (macOS/Node), P3 `sampleLinuxCppTest` (Linux/C++), P4
-  `sampleIOSSwiftTest` (iOS: TODO-005) and P6 `sampleOhosArkTSTest`
-  (OHOS: TODO-006). P1 (Windows/Go) and P5 (Android/Kotlin) have harness samples
-  today but still resolve local build bytes rather than published artifacts.
-  P4's prerequisite is now met: TODO-004 made both iOS simulator slices
-  producible and merged device + simulator into the single `ios-arm64`
-  XCFramework; only the three simulator-linked sample apps (TODO-005) remain.
+  `sampleMacNodeTest` (macOS/Node), P3 `sampleLinuxCppTest` (Linux/C++) and P6
+  `sampleOhosArkTSTest` (OHOS: TODO-006). P1 (Windows/Go) and P5
+  (Android/Kotlin) have harness samples today but still resolve local build
+  bytes rather than published artifacts.
+- P4 now has all three iOS consumer app definitions (TODO-005):
+  `sampleIOSSwiftTest`, `sampleIOSCppTest` and `sampleIOSDartTest`. They resolve
+  only published assets, reuse the single shared case catalog and emit rows in
+  the shared `{case, lang, platform, status, detail, evidence, digest}` shape;
+  `ios-shared/collect.py` merges them into one flat shared report. They are
+  driven by the `e2e-ios-arm64` cell (strict asset + contract gate), not by the
+  desktop `discover_samples()` path. Each `sample.json` marks
+  `"simulator_runner": "pending-provisioning"`: booting a simulator and running
+  the three XCTest/Flutter destinations is still an open follow-up, not a
+  claimed result.
 - Language-primary cells missing: L1 Python, L2 Rust, L3 Java and L4 Dart.
   L5 `sampleMacWasmTest` is now present (TODO-003): a CLI-first browser sample
   with an offline Node host, a `KYLIN_E2E_NEGATIVE=1` no-fallback mode

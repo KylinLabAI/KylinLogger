@@ -1,0 +1,24 @@
+name: sampleIOSDartTest
+description: Thin Flutter/iOS consumer of the published KylinLogger assets.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Published `kylinlogger-<version>-dart-any.tar.gz`, extracted by the CI cell.
+  # Never a path into the SDK repository's wrappers/ tree.
+  kylinlogger:
+    path: vendor/kylinlogger-dart
+
+dev_dependencies:
+  integration_test:
+    sdk: flutter
+
+flutter:
+  assets:
+    # Single shared case spec, copied from test/e2e/cases/catalog.json by CI.
+    - cases.json
