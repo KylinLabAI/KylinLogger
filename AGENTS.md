@@ -171,13 +171,13 @@ Rules:
   KylinMask **binary-only over its C ABI**; the profile comes from the published
   KylinMask package (`configs/profiles/logger-v1.json`, via `KYLINMASK_DIR` /
   `KYLINMASK_LIB` / `KYLINMASK_PROFILE`). Materialize it with the canonical
-  consumer flow — `python scripts/pull-kylinmask.py` (`kyart` install, pinned in
-  `kylinartifacts.json`) — **never** by cloning the KylinArtifacts git repo or
-  vendoring source. When the package is absent the sink is **fail-closed**
-  (`***`): never raw, never a source fallback.
+  consumer flow — `python scripts/build.py deps --kylinartifacts-dir <store checkout>`
+  (`kyart install --frozen`, pinned by `kylinartifacts.lock`) — **never** by cloning
+  the KylinArtifacts git repo or vendoring source. When the package is absent the
+  sink is **fail-closed** (`***`): never raw, never a source fallback.
 - Every wrapper depends **only** on `include/kylinlogger.h`; changing it is a
   breaking change requiring a major version bump.
-- The single build entry point is `scripts/build.py` (`build`/`test`/`clean`/
+- The single build entry point is `scripts/build.py` (`deps`/`build`/`test`/`clean`/
   `package`/`publish` — owned by the `app-release-build-script-creator`
   contract); CI only orchestrates. Missing toolchains print `skip [lang]`, and
   under `--strict` (every CI call) they are FATAL — never a silent pass.

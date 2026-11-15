@@ -321,16 +321,19 @@ The core's redaction sink delegates to the **published KylinMask binary package*
 consumer flow, **not** by cloning the KylinArtifacts git repo or hand-copying a binary:
 
 ```bash
-# Declares kylinmask@v0.1.0-rc1 in kylinartifacts.json (committed) and installs it
-# into vendor/kylinmask/ via `kyart` (artifact-cli), writing kylinartifacts.lock.
-python scripts/pull-kylinmask.py            # dev
-python scripts/pull-kylinmask.py --frozen    # dev / single-platform CI (strict, lock-pinned)
+# kylinmask@v0.1.0-rc4 is declared in kylinartifacts.json (committed) and pinned by
+# kylinartifacts.lock; `deps` restores it into vendor/kylinmask/ via `kyart`.
+python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>
 ```
+
+`deps` is ALWAYS `kyart install --frozen`: the committed lock is the source of truth (a locked version is restored,
+never auto-latest) and every entry is verified against `platforms[<os-arch>].sha256`. `--strict` additionally requires
+the lock to already carry a row for this host's platform (offline CI); without it a missing platform row is appended
+and verified. There is no repo-specific `pull-<sdk>.py` helper — one entry point, the script.
 
 `test`/`build` export that env contract when a package is present in `vendor/kylinmask/` (or `KYLINMASK_DIR`). When it
 is absent the suite prints a loud `!! KylinMask package absent — redaction stays FAIL-CLOSED` and continues: **never** a
-raw fallback, never a source checkout. There is deliberately no extra `build.py` subcommand for this — the contract has
-exactly five; consumption is a separate `kyart` step so `build`/`test` stay network-free (ScriptContract §5).
+raw fallback, never a source checkout — which is why CI runs `deps` before its first `test`/`build`.
 
 ## Cross-language conformance
 
@@ -363,17 +366,13 @@ release. A refusal logs the measured byte count through the script's existing
 logged the same way. `test/unit/test_sdk_contract.py` asserts the limit, the
 refusal and that the collection path itself is gated.
 
-`kylinartifacts.lock` is a committed resolution, not a host-dependent guess: it
-carries no `auto` platform value and records a 64-hex sha256 per platform slot.
-CI currently restores the dependency with **non-frozen**
-`python scripts/pull-kylinmask.py`: the lock records one host platform, so
-`kyart install --frozen` would reject the other runners of the multi-platform
-matrix; non-frozen `install` still verifies sha256 fail-closed. `--frozen` is
-available for a single-platform restore. Moving the whole matrix to a frozen
-restore needs a lock that carries every runner's slot and is a named follow-up.
-The declaration in `kylinartifacts.json` is additive-only — the real consumer
-(`scripts/pull-kylinmask.py :: ensure_manifest()`) tolerates unknown future
-fields and preserves the committed pin, which the unit suite verifies.
+`kylinartifacts.lock` is a committed resolution, not a host-dependent guess: schema 2.0.0 records the policy
+(`platform: auto`), and the resolution proof is a 64-hex sha256 per platform slot under `platforms`. A platform the
+lock does not cover is APPENDED and verified by `kyart install --frozen` on that OS (each runner contributes its own
+key, so one lock serves the whole matrix), and `--strict` refuses a lock that does not already carry this host's row.
+CI therefore restores the dependency with the frozen `python scripts/build.py deps` entry point on every builder.
+The declaration in `kylinartifacts.json` is additive-only — `kyart` tolerates unknown future fields and preserves the
+committed pin, which the unit suite verifies statically against the `deps` wiring.
 
 `include/kylinlogger.h` declares `KYLOGGER_ABI_VERSION_MAJOR` and pins the handle
 threading convention; any change to an existing exported signature requires a

@@ -44,6 +44,31 @@ env:
 
 jobs:
   # ------------------------------------------------------------------
+  # KylinArtifacts guard — the CI half of the deps contract. A real copy of an SDK
+  # product committed into the tree (or a committed `-dev` override) is a supply-chain
+  # violation, so it fails here before any build job runs.
+  # ------------------------------------------------------------------
+  kyart-guard:
+    name: KylinArtifacts guard
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone the KylinArtifacts tooling (outside the worktree)
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+        run: |
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+      - name: Guard (reject committed SDK bytes / committed -dev override)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 "${RUNNER_TEMP}/KylinArtifacts/scripts/kyart.py" guard --dev --remote-check
+
+  # ------------------------------------------------------------------
   # Quality gate — core unit tests + every binding's smoke against the REAL core
   # binary, on the 3-platform matrix. Static checks + unit + integration are all
   # owned by the script's `test` subcommand (there is no `lint` subcommand).
@@ -116,30 +141,27 @@ jobs:
         run: |
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
           # KylinArtifacts is a PRIVATE repo: the job-scoped GITHUB_TOKEN cannot
-          # read it, so the cross-repo PAT is used. Best-effort — without the
-          # tooling the mask sink stays FAIL-CLOSED instead of failing the row.
+          # read it, so the cross-repo PAT is used. The `deps` step below is the frozen
+          # consumer entry point, so an absent tooling checkout must fail this row
+          # instead of silently leaving the SDK closure unverified.
           if ! git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
               "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
               "${RUNNER_TEMP}/KylinArtifacts"; then
-            echo "::warning::KylinArtifacts tooling unavailable — redaction stays FAIL-CLOSED (values '***')"
-            exit 0
+            echo "::error::KylinArtifacts tooling unavailable — the frozen SDK closure cannot be restored"
+            exit 1
           fi
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
       - name: Consume KylinMask (canonical kyart flow)
-        # One-way binary dependency (KylinLogger -> KylinMask): materialize the pinned
-        # package into vendor/kylinmask/ via `kyart install` BEFORE the smokes, so the
-        # redaction sink can load it. NON-frozen on purpose: this is a 3-platform matrix
-        # and a single committed `kylinartifacts.lock` records one host platform, so
-        # `kyart install --frozen` would reject the other two runners' platforms.
-        # Non-frozen `install` resolves each runner's own host arch and still verifies
-        # sha256 (fail-closed, built into kyart — no self-built checksum). Best-effort:
-        # when the binary host is unreachable the sink stays FAIL-CLOSED (values '***'),
-        # exactly like the local path — never a hard break, never a raw fallback.
+        # One-way binary dependency (KylinLogger -> KylinMask): `deps` IS
+        # `kyart install --frozen` against the committed kylinartifacts.lock, run BEFORE the
+        # smokes so the redaction sink can load the locked package. The lock is schema 2.0.0
+        # (`platform: auto`): each runner APPENDS its own `platforms[<os-arch>]` proof and the
+        # sha256 is verified fail-closed by kyart. A missing checkout is a hard failure.
         shell: bash
-        run: python3 scripts/pull-kylinmask.py || echo "::warning::KylinMask pull failed — redaction stays FAIL-CLOSED (values '***')"
+        run: python3 "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Test (core + bindings, script-owned)
         # `shell: bash` is REQUIRED on the windows row: pwsh would not expand
         # `"$SCRIPT"` and the command would run as `python3  test ...`.
@@ -205,33 +227,23 @@ jobs:
           name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact }}
           path: assets
       - name: Provision KylinMask (real redaction for XL-RED-01/02)
-        # The harness deliberately does NOT strip KYLINMASK_* from the child
-        # env, so exporting KYLINMASK_DIR here is what makes XL-RED-01/02 run
-        # against the published `logger-v1` profile instead of skipping under
-        # fail-closed. `pull-kylinmask.py` prints the export line; appending it
-        # to $GITHUB_ENV makes it visible to every later step. Best-effort: when
-        # the package cannot be materialized the sink stays FAIL-CLOSED and the
-        # harness reports a reasoned SKIP — never a raw fallback.
+        # The harness deliberately does NOT strip KYLINMASK_* from the child env, so
+        # exporting KYLINMASK_DIR here is what makes XL-RED-01/02 run against the
+        # published `logger-v1` profile instead of skipping under fail-closed. The
+        # frozen `deps` entry point materializes the LOCKED package into
+        # vendor/kylinmask, and the absolute KYLINMASK_DIR makes it independent of the
+        # harness's cwd. The store tooling is cloned outside the worktree below.
         shell: bash
         run: |
           set -euo pipefail
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
           # KylinArtifacts is PRIVATE — the job-scoped GITHUB_TOKEN cannot read
           # it, so the cross-repo PAT is used (GitHub masks it in the log).
-          if ! git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-              "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
-              "${RUNNER_TEMP}/KylinArtifacts"; then
-            echo "::warning::KylinArtifacts tooling unavailable — redaction stays FAIL-CLOSED (values '***')"
-            exit 0
-          fi
-          if ! python3 scripts/pull-kylinmask.py > "${RUNNER_TEMP}/kylinmask.out" 2>&1; then
-            echo "::warning::KylinMask pull failed — redaction stays FAIL-CLOSED (values '***')"
-            exit 0
-          fi
-          # `pull-kylinmask.py` prints shell `export NAME=...` lines; the env
-          # file needs bare `NAME=...` (an `export`-prefixed line is rejected by
-          # the runner and the variable would never reach the harness).
-          grep -E '^export KYLINMASK_' "${RUNNER_TEMP}/kylinmask.out" | sed 's/^export //' >> "$GITHUB_ENV" || true
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+          echo "KYLINMASK_DIR=${GITHUB_WORKSPACE}/vendor/kylinmask" >> "$GITHUB_ENV"
+          python3 scripts/build.py deps --kylinartifacts-dir "${RUNNER_TEMP}/KylinArtifacts"
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}

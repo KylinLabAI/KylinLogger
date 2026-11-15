@@ -154,30 +154,23 @@ jobs:
           ref: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           token: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           path: .ci/KylinArtifacts
-      - name: Provision KylinMask (best-effort; XL-RED-01/02 need the package)
-        # Best-effort by design: when the package cannot be materialized the
-        # sink stays FAIL-CLOSED (values '***') and each mask case SKIPs with a
-        # reason — never raw, never a silent PASS. Note that the current
-        # package also ships no configs/profiles/logger-v1.json, so even a
-        # successful pull leaves the masked cases SKIP: that is a packaging
-        # defect (baseline "What a hosted pipeline cannot cover"), not a
-        # runner limitation.
+      - name: Provision KylinMask (frozen deps; XL-RED-01/02 need the package)
+        # The frozen `deps` entry point (`kyart install --frozen`) materializes the
+        # LOCKED package into vendor/kylinmask before the harness runs, and the
+        # absolute KYLINMASK_DIR makes it independent of the harness's cwd. Note that
+        # the current package ships no configs/profiles/logger-v1.json, so the masked
+        # cases may still SKIP with a reason — that is a packaging defect (baseline
+        # "What a hosted pipeline cannot cover"), never a silent PASS.
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
           tooling="${GITHUB_WORKSPACE}/.ci/KylinArtifacts"
           if [ ! -f "${tooling}/scripts/kyart.py" ]; then
-            echo "::warning::KylinArtifacts tooling unavailable - redaction stays FAIL-CLOSED (values '***')"
-            exit 0
+            echo "::error::KylinArtifacts tooling unavailable - the frozen SDK closure cannot be restored"
+            exit 1
           fi
-          if ! "$PYBIN" scripts/pull-kylinmask.py --kylinartifacts-dir "$tooling" > "${RUNNER_TEMP}/kylinmask.out" 2>&1; then
-            echo "::warning::KylinMask pull failed - redaction stays FAIL-CLOSED (values '***')"
-            exit 0
-          fi
-          # The script prints shell `export NAME=...` lines; the env file wants
-          # bare `NAME=...`, so the prefix is stripped (a literal `export`
-          # variable would never be seen by the later steps).
-          grep -E '^export KYLINMASK_' "${RUNNER_TEMP}/kylinmask.out" | sed 's/^export //' >> "$GITHUB_ENV" || true
+          echo "KYLINMASK_DIR=${GITHUB_WORKSPACE}/vendor/kylinmask" >> "$GITHUB_ENV"
+          "$PYBIN" scripts/build.py deps --kylinartifacts-dir "$tooling"
         env:
           # `python` exists on every runner image after setup-python; `python3`
           # has no shim on Windows.

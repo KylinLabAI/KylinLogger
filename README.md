@@ -105,12 +105,13 @@ Environment-driven, all keys optional:
 | `KYLIN_TEST_MODE` | unset | redirect all writes to temp |
 
 KylinMask dependency (consumed as a published binary, never source):
-populate it with `python scripts/pull-kylinmask.py` (declares `kylinmask@v0.1.0-rc1`
-in `kylinartifacts.json`, installs via `kyart` into the gitignored `vendor/kylinmask/`
-cache, writes `kylinartifacts.lock`). The loader reads `KYLINMASK_DIR` (binary package
-root; defaults to `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native lib path),
-`KYLINMASK_PROFILE` (alternate `logger-v1.json`). When the package is absent, redaction
-stays FAIL-CLOSED (`***`).
+populate it with `python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>`
+(`kylinmask@v0.1.0-rc4` is declared in `kylinartifacts.json` and pinned by
+`kylinartifacts.lock`; `deps` is `kyart install --frozen`, which installs the locked
+package into the gitignored `vendor/kylinmask/` cache). The loader reads `KYLINMASK_DIR`
+(binary package root; defaults to `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native
+lib path), `KYLINMASK_PROFILE` (alternate `logger-v1.json`). When the package is absent,
+redaction stays FAIL-CLOSED (`***`).
 
 That is a **direct** declaration — `kylinartifacts.json` lists only what this repo uses
 directly. The published packages declare it for themselves as well: that declaration drives

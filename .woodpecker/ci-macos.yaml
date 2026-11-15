@@ -78,13 +78,16 @@ steps:
           *-rc*) :;;
           *) echo "official tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: ci-macos skipped (use the release-* track)."; exit 0;;
         esac
-      # Materialize the declared KylinMask runtime dependency (Rule 18.1 / AGENTS.md: the
-      # canonical consumer flow is scripts/pull-kylinmask.py — `kyart install`, never a git
-      # clone of a source package) so the redaction sink exercises the REAL binary. It is
-      # best-effort ON PURPOSE: with no reachable artifact host the sink stays FAIL-CLOSED
-      # (values '***'), which is the documented, conformance-tested state — never a raw
-      # fallback and never a reason to fail the build.
-      - "python3 scripts/pull-kylinmask.py || echo 'notice KylinMask not materialized - redaction stays FAIL-CLOSED (values ***)'"
+      # Materialize the declared KylinMask runtime dependency (deps contract / Rule 18.1):
+      # `deps` IS `kyart install --frozen` against the committed kylinartifacts.lock — the
+      # lock is the source of truth (a pinned/locked version is restored, never auto-latest),
+      # and the closure is materialized BEFORE the first test/build below. The store tooling
+      # checkout is passed EXPLICITLY (the local backend repoints HOME, so never a ~ lookup):
+      # an absent checkout or an unreachable store is a HARD failure here, not a silent skip.
+      - python3 "$SCRIPT" deps --kylinartifacts-dir /Users/kylin/dev/KylinLab.OPC/KylinArtifacts
+      # Supply-chain guard: a real copy of an SDK product committed into the tree, or a
+      # committed `-dev` override, fails the step.
+      - python3 /Users/kylin/dev/KylinLab.OPC/KylinArtifacts/scripts/kyart.py guard --dev --remote-check
       # smoke + conformance for every language this agent hosts. `--lang` is EXPLICIT: the
       # script defaults to `all`, and under `--strict` an absent toolchain is FATAL, not a
       # skip — the union of this list covers every binding the repo declares.

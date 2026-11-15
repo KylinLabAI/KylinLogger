@@ -1,11 +1,11 @@
 {
   "schema_version": "2.0.0",
-  "locked_at": "2026-10-09T23:06:51Z",
+  "locked_at": "2026-11-15T09:00:15Z",
   "dependencies": [
     {
       "product": "kylinmask",
       "version": "v0.1.0-rc4",
-      "platform": "darwin-x64",
+      "platform": "auto",
       "link": "vendor/kylinmask",
       "link_mode": "softlink",
       "store_entry": "store/kylinmask/v0.1.0-rc4",

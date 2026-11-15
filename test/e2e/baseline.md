@@ -155,7 +155,7 @@ on the whole desktop set and moves the mask cases from SKIP to a real profile.
 | `KYLINMASK_*` reaches the samples | `test/e2e/lib/runner.py` | the pass env no longer strips `KYLINMASK_LIB`/`KYLINMASK_DIR`/`KYLINMASK_PROFILE`, so a CI-exported package reaches `XL-RED-01/02`. **Both are still SKIP today**: the package ships no `logger-v1` profile, so a masked run needs the `KYLINMASK_PROFILE` dev override (see "What a hosted pipeline cannot cover"). |
 | Fail-closed pass is explicit | `no-mask` pass in every manifest | blanks **both** `KYLINMASK_LIB` and `KYLINMASK_DIR`, so a host that sets the lib path cannot accidentally keep masking; `XL-RED-03` still proves fail-closed. |
 | Desktop CI rows | `.github/workflows/ci.yml` `e2e-core` | matrix `linux-x64` (ubuntu-latest), `mac-x64` (**macos-15-intel**, Intel), `mac-arm64` (macos-latest), `win-x64`; each downloads its `build-test-package` artifact, unpacks into `assets/`, and calls the single entry point `test/e2e/run-core.sh`. |
-| Real mask in CI | same job, `Provision KylinMask` step | clones the private tooling with `GH_CI_PUBLIC_TOKEN`, runs `python3 scripts/pull-kylinmask.py`, and appends its `KYLINMASK_*` lines to `$GITHUB_ENV` **after stripping the script's `export ` prefix** (the runner rejects a prefixed name); best-effort, so an unreachable host leaves the sink fail-closed and the cases SKIP with a reason. |
+| Real mask in CI | same job, `Provision KylinMask` step | clones the private tooling with `GH_CI_PUBLIC_TOKEN`, runs the frozen consumer entry point `python3 scripts/build.py deps --kylinartifacts-dir <tooling>` (`kyart install --frozen` against the committed lock), and exports an absolute `KYLINMASK_DIR=$GITHUB_WORKSPACE/vendor/kylinmask` so the harness sees the package regardless of its cwd. A missing tooling checkout is now a hard failure (the closure cannot be restored from an absent store). |
 
 Re-measured on the Phase 1 host (`win-x64`) after the manifest change:
 
@@ -488,7 +488,7 @@ Provenance of the package used for these runs:
 | Item | Value |
 |---|---|
 | Declared version | `kylinartifacts.json` → `kylinmask v0.1.0-rc4` |
-| Install path | `python scripts/pull-kylinmask.py` → `kyart` store `%LOCALAPPDATA%\kylin\kylinartifacts-store\store\kylinmask\v0.1.0-rc4`, linked to `vendor/kylinmask/` |
+| Install path | `python scripts/build.py deps` (`kyart install --frozen`) → `kyart` store `%LOCALAPPDATA%\kylin\kylinartifacts-store\store\kylinmask\v0.1.0-rc4`, linked to `vendor/kylinmask/` |
 | Slots installed | `windows-x64` (native), `ts-any`, `dart-any` |
 | Profile | **not shipped in the package**; the run used the documented `KYLINMASK_PROFILE` dev override on the local KylinMask checkout (`configs/profiles/logger-v1.json`) |
 | Env | `KYLINMASK_DIR=<worktree>/vendor/kylinmask`, `KYLINMASK_PROFILE=<KylinMask checkout>/configs/profiles/logger-v1.json`, `KYLINMASK_LIB` unset |
@@ -522,9 +522,9 @@ would still SKIP on `android-x64` — that grid was measured before this fix and
 was not re-run here, and the rest of its cases do not depend on KylinMask. No
 Android `arm64` device exists here. One packaging gap is recorded for upstream,
 not patched here: the package ships no `configs/profiles/logger-v1.json`, so the
-run needs the `KYLINMASK_PROFILE` override. The `v0.1.0-rc1` constant in
-`scripts/pull-kylinmask.py:35` is only a fallback — `kylinartifacts.json` (rc4)
-is authoritative and the installed store is rc4. One pre-existing runner
+run needs the `KYLINMASK_PROFILE` override. `kylinartifacts.json` + `kylinartifacts.lock`
+(rc4) are the single authority for the version and the frozen `deps` entry point
+restores exactly that. One pre-existing runner
 behaviour is left as a follow-up: the synthesized `XL-PAR-01` row is assigned to
 every language, so a fully-SKIP language column (e.g. `swift` on Linux) still
 shows `PASS` even though it produced no digest.

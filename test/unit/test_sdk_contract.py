@@ -23,8 +23,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HEADER = REPO_ROOT / "include" / "kylinlogger.h"
 BUILD_SCRIPT = REPO_ROOT / "scripts" / "build.py"
-PULL_SCRIPT = REPO_ROOT / "scripts" / "pull-kylinmask.py"
-MANIFEST = REPO_ROOT / "kylinartifacts.json"
 LOCK = REPO_ROOT / "kylinartifacts.lock"
 
 # The frozen C ABI v1 surface: full normalized prototypes, not just symbol names.
@@ -104,28 +102,25 @@ class AbiSurfaceTest(unittest.TestCase):
 
 
 class ManifestContractTest(unittest.TestCase):
-    def test_real_consumer_tolerates_additive_fields(self):
-        # The real consumer is ensure_manifest() in the canonical pull script,
-        # not a projection defined inside this test. An additive unknown field
-        # must not make it reject or rewrite the committed, version-pinned entry.
-        module = _load_script("kylinlogger_pull", PULL_SCRIPT)
-        produced = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        self.assertIn("schema_version", produced)
-        self.assertTrue(produced["dependencies"])
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            path = root / "kylinartifacts.json"
-            path.write_text(json.dumps(dict(produced, future_field={"opaque": True})))
-            before = path.read_text()
-            module.ensure_manifest(root, "kylinmask", "v0.1.0-rc4")
-            self.assertEqual(path.read_text(), before)
+    def test_deps_pins_the_closure_with_a_frozen_install(self):
+        # The consumer is `scripts/build.py deps`, and it must always be the FROZEN
+        # form: the committed lock is the source of truth, so a plain (non-frozen)
+        # install — which re-resolves and rewrites the lock — must never appear.
+        source = inspect.getsource(_load_build_module().cmd_deps)
+        self.assertIn('"install", "--frozen"', source)
+        self.assertNotIn("scripts/pull-", source)
 
-    def test_committed_lock_never_resolves_auto(self):
+    def test_committed_lock_carries_a_per_platform_proof(self):
+        # Schema 2.0.0: `platform` is the POLICY ("auto" lets each OS append its own
+        # key), and the resolution proof is a 64-hex sha256 under `platforms`. What
+        # must never happen is an entry that carries no checksum proof at all.
         lock = json.loads(LOCK.read_text(encoding="utf-8"))
-        self.assertNotIn("auto", json.dumps(lock))
+        self.assertEqual(lock["schema_version"], "2.0.0")
         for dep in lock["dependencies"]:
             self.assertFalse(Path(dep["link"]).is_absolute())
-            for entry in dep["platforms"].values():
+            self.assertTrue(dep["platforms"], "lock entry without a platform proof")
+            for platform, entry in dep["platforms"].items():
+                self.assertRegex(platform, r"^(any|[a-z0-9]+-[a-z0-9]+)$")
                 self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
 
 

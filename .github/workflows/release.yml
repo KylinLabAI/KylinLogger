@@ -42,6 +42,28 @@ env:
   SCRIPT: scripts/build.py
 
 jobs:
+  # ─── KylinArtifacts guard: the CI half of the deps contract (no committed SDK bytes) ──────────────────────
+  kyart-guard:
+    if: ${{ startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - name: Clone the KylinArtifacts tooling (outside the worktree)
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+        run: |
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+      - name: Guard (reject committed SDK bytes / committed -dev override)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 "${RUNNER_TEMP}/KylinArtifacts/scripts/kyart.py" guard --dev --remote-check
+
   # ─── Guard: skip expensive builds when RELEASE_TAG is not an official tag ───────────────────────────────
   no-tag-info:
     if: ${{ !startsWith(github.event.inputs.RELEASE_TAG, 'v') || contains(github.event.inputs.RELEASE_TAG, '-rc') }}

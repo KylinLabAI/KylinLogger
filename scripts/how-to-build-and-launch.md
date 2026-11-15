@@ -25,13 +25,13 @@ Missing toolchains are reported as `skip [lang]` locally; under `--strict` any s
 Redaction is delegated to the published KylinMask cdylib. Populate the gitignored vendor cache first:
 
 ```bash
-python scripts/pull-kylinmask.py            # dev: declare + install + lock
-python scripts/pull-kylinmask.py --frozen    # strict, lock-pinned (CI / single-platform)
+python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>   # dev + CI
+python scripts/build.py deps --strict --kylinartifacts-dir <checkout>         # offline CI: this host's lock row must exist
 ```
 
-The package is installed from KylinArtifacts through `kyart` into `vendor/kylinmask/`, and `kylinartifacts.json` records the pinned version. The core loader reads `KYLINMASK_DIR` (package root, default `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native lib path) and `KYLINMASK_PROFILE` (alternate `logger-v1.json`).
+`deps` is ALWAYS `kyart install --frozen`: the committed `kylinartifacts.lock` is the source of truth (a locked version is restored, never auto-latest) and each entry is verified against `platforms[<os-arch>].sha256`; a platform the lock does not cover yet is appended and verified by that OS. The package is installed into the gitignored `vendor/kylinmask/`; there is no separate `pull-<sdk>.py` helper. The core loader reads `KYLINMASK_DIR` (package root, default `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native lib path) and `KYLINMASK_PROFILE` (alternate `logger-v1.json`).
 
-If the package is absent the build still succeeds, but redaction stays **FAIL-CLOSED** (all denylisted values become `***`) — the build log prints a loud warning.
+If the package is absent the build still succeeds, but redaction stays **FAIL-CLOSED** (all denylisted values become `***`) — the build log prints a loud warning, which is why CI runs `deps` before its first `test`/`build`.
 
 ---
 
@@ -131,5 +131,5 @@ python scripts/build.py clean:artifact                        # graded cleanup
 - **Runtime environment variables** (all optional): `KYLIN_LOG_LEVEL` (`trace`/`debug`/`info`/`warn`/`error`/`fatal`; default `info`), `KYLIN_LOG_DEST` (`file`, `console`, or both; `oslog`/`logcat` currently echo to stdout), `KYLIN_LOG_DIR` (log root override; a per-service subdir is appended), `KYLIN_TEST_MODE` (redirect all writes to a temporary root), `KYLIN_CONFIG_DIR` (device-id persistence).
 - **No network service**: no ports, no listener, no config-file endpoint. The only network step in the whole repo is `publish`.
 - **`examples/` contains no runnable demo** (only a placeholder file); the executable "launch" path is the wrapper smoke tests above. The Rust binding's runnable example is `wrappers/rust/examples/smoke.rs`.
-- **Version drift in prose**: `README.md` says `pull-kylinmask.py` declares `kylinmask@v0.1.0-rc1`, while the committed `kylinartifacts.json` pins `v0.1.0-rc4`. The committed manifest is authoritative; the script's declared default is only used if the manifest is absent.
+- **Version drift in prose**: the committed `kylinartifacts.json` + `kylinartifacts.lock` are the single authority for the KylinMask version (`v0.1.0-rc4`); prose in older notes may lag, and `deps` always restores the locked version.
 - **Redaction profile not yet published**: the core expects `logger-v1.json` from the KylinMask package, so until that profile ships redaction stays fail-closed by design.
