@@ -206,12 +206,13 @@ The repo follows the Kylin SDK layout (SSoT §5). When working here:
   with an existing one before creating it.
 
 
-## Build script dev subcommand (omitted in this repo)
+## Build script dev subcommand (`sdk` form)
 
-KylinLogger is a multi-language **SDK library** — there is no runnable app and no
-detectable dev loop, so the optional `dev` subcommand (ScriptContract section 2.6)
-is deliberately **omitted** instead of shipping a `fail()` placeholder. Routine
-verification runs through `python3 scripts/build.py test`.
+KylinLogger is a multi-language **SDK library**, so `dev` (ScriptContract section 2.6)
+builds the Rust core (debug) and ends at the staged-artifact banner. There is no app
+or service to launch, so `DEV_PLAN.launch` is `None` by declaration. `dev --dry-run`
+prints the plan with zero side effects. Routine verification also runs through
+`python3 scripts/build.py test`.
 
 ## Unified Build
 

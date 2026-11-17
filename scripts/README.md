@@ -7,7 +7,7 @@ Architecture it builds (SSoT `kylin-sdk-architecture.md` §2): **one Rust core**
 (`include/kylinlogger.h`) + **thin glue wrappers** (`wrappers/<lang>/`). All computation lives in the core; the wrappers
 only convert types, own the handle lifecycle, and map error codes.
 
-## Subcommands (ScriptContract §2; missing any one is non-compliant)
+## Subcommands (ScriptContract §2; missing any of the six required is non-compliant — only `deps` is optional)
 
 | Call | Purpose | Network |
 |------|---------|:---:|
@@ -228,10 +228,7 @@ The per-language steps here have no separate install / SDK-consumption / packagi
 phase, so `--no-install` / `--no-sdk` / `--no-package` are deliberately **not**
 generated (skill plan B5: switches per B3 resolution).
 
-There is **no `dev` subcommand** in this repo: KylinLogger is a multi-language SDK
-library (no runnable app), so no dev loop is detectable and the optional subcommand
-is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6).
-
+`dev` is the `sdk` form: it runs the `DEV_PLAN` build (`cargo build` into `build/<platform>/debug/obj`) and ends at the staged-artifact banner. This is a pure client SDK with no app or service to launch, so `DEV_PLAN.launch` is `None` by declaration.
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 
 | Mode | When toolchain missing | When a `<language>-any` wrapper cannot be opened | Usage |

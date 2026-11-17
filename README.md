@@ -169,6 +169,7 @@ See [AGENTS.md](AGENTS.md) for agent rules. Follow the workflow in
 
 Apache License 2.0 — see [LICENSE](LICENSE).
 
-There is **no `dev` subcommand** in this repo: KylinLogger is a multi-language SDK
-library (no runnable app), so no dev loop is detectable and the optional subcommand
-is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6).
+KylinLogger is a multi-language SDK library, so `dev` uses the `sdk` form: it
+builds the Rust core (debug) and ends at the staged-artifact banner. There is no
+app or service to launch, so `DEV_PLAN.launch` is `None` by declaration.
+`python3 scripts/build.py dev --dry-run` prints the plan and executes nothing.

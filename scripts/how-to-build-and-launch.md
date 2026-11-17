@@ -2,7 +2,7 @@
 
 This guide explains how to build, test and consume the KylinLogger SDK locally.
 
-KylinLogger is a **library / SDK**, not an application: one Rust core (`core/`) exported through the stable C ABI in `include/kylinlogger.h`, plus thin per-language wrappers. There is **no runnable app and no server/daemon**, and the repo deliberately has **no `dev` subcommand** — the "launch" step is a wrapper smoke test that loads the built core.
+KylinLogger is a **library / SDK**, not an application: one Rust core (`core/`) exported through the stable C ABI in `include/kylinlogger.h`, plus thin per-language wrappers. There is **no app or service to launch**, so `dev` uses the `sdk` form: it builds the core and ends at the staged-artifact banner; `DEV_PLAN.launch` is `None` by declaration.
 
 All commands are run from the repository root. The single entry point is `python3 scripts/build.py` (use `python scripts/build.py` where `python3` is not on PATH).
 
