@@ -5,15 +5,26 @@
 use kylinlogger::{init, InitOptions};
 
 const FALLBACK_FIELDS: [&str; 9] = [
-    "timestamp", "level", "service", "trace_id", "span_id",
-    "device_id", "logger", "message", "fields",
+    "timestamp",
+    "level",
+    "service",
+    "trace_id",
+    "span_id",
+    "device_id",
+    "logger",
+    "message",
+    "fields",
 ];
 
 fn conf() -> (String, Vec<String>, String, String, String) {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
     let service = env("KYLIN_CONF_SERVICE", "rs-conformance");
     let fields = match std::env::var("KYLIN_CONF_FIELDS") {
-        Ok(s) => s.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
+        Ok(s) => s
+            .split(',')
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect(),
         Err(_) => FALLBACK_FIELDS.iter().map(|s| s.to_string()).collect(),
     };
     let secret = env("KYLIN_CONF_SECRET", "s3cret-raw-value-xyz");
@@ -30,7 +41,9 @@ fn has_hex16(line: &str, key: &str) -> bool {
         if start + 16 > bytes.len() {
             return false;
         }
-        return bytes[start..start + 16].iter().all(|b| b.is_ascii_hexdigit());
+        return bytes[start..start + 16]
+            .iter()
+            .all(|b| b.is_ascii_hexdigit());
     }
     false
 }
@@ -69,7 +82,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if text.contains(&secret) {
         return Err("RAW SECRET LEAKED in Rust wrapper output".into());
     }
-    let first = text.lines().find(|l| !l.trim().is_empty()).ok_or("no log line")?;
+    let first = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .ok_or("no log line")?;
     for field in &fields {
         if !first.contains(&format!("\"{field}\"")) {
             return Err(format!("missing envelope field: {field}").into());

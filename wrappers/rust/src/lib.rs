@@ -137,18 +137,44 @@ impl Core {
         let destroy = *lib.get::<DestroyFn>(b"kylinlogger_destroy").map_err(miss)?;
         let log = *lib.get::<LogFn>(b"kylinlogger_log").map_err(miss)?;
         let child = *lib.get::<ChildFn>(b"kylinlogger_child").map_err(miss)?;
-        let set_level = *lib.get::<SetLevelFn>(b"kylinlogger_set_level").map_err(miss)?;
+        let set_level = *lib
+            .get::<SetLevelFn>(b"kylinlogger_set_level")
+            .map_err(miss)?;
         let flush = *lib.get::<FlushFn>(b"kylinlogger_flush").map_err(miss)?;
-        let queue_dropped = *lib.get::<QueueDroppedFn>(b"kylinlogger_queue_dropped").map_err(miss)?;
-        let trace_push = *lib.get::<TracePushFn>(b"kylinlogger_trace_push").map_err(miss)?;
-        let trace_pop = *lib.get::<TracePopFn>(b"kylinlogger_trace_pop").map_err(miss)?;
-        let last_err = *lib.get::<LastErrFn>(b"kylinlogger_last_error_message").map_err(miss)?;
-        let free_str = *lib.get::<FreeStrFn>(b"kylinlogger_free_string").map_err(miss)?;
+        let queue_dropped = *lib
+            .get::<QueueDroppedFn>(b"kylinlogger_queue_dropped")
+            .map_err(miss)?;
+        let trace_push = *lib
+            .get::<TracePushFn>(b"kylinlogger_trace_push")
+            .map_err(miss)?;
+        let trace_pop = *lib
+            .get::<TracePopFn>(b"kylinlogger_trace_pop")
+            .map_err(miss)?;
+        let last_err = *lib
+            .get::<LastErrFn>(b"kylinlogger_last_error_message")
+            .map_err(miss)?;
+        let free_str = *lib
+            .get::<FreeStrFn>(b"kylinlogger_free_string")
+            .map_err(miss)?;
         let version = *lib.get::<VersionFn>(b"kylinlogger_version").map_err(miss)?;
-        let prop_header = *lib.get::<PropHeaderFn>(b"kylinlogger_propagation_header").map_err(miss)?;
+        let prop_header = *lib
+            .get::<PropHeaderFn>(b"kylinlogger_propagation_header")
+            .map_err(miss)?;
         Ok(Core {
-            create, destroy, log, child, set_level, flush,
-            queue_dropped, trace_push, trace_pop, last_err, free_str, version, prop_header, _lib: lib,
+            create,
+            destroy,
+            log,
+            child,
+            set_level,
+            flush,
+            queue_dropped,
+            trace_push,
+            trace_pop,
+            last_err,
+            free_str,
+            version,
+            prop_header,
+            _lib: lib,
         })
     }
 
@@ -157,14 +183,19 @@ impl Core {
         if ptr.is_null() {
             return "unknown error".into();
         }
-        let s = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        let s = unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
         unsafe { (self.free_str)(ptr) };
         s
     }
 }
 
 fn miss(e: libloading::Error) -> Error {
-    Error { code: -4, message: format!("missing core symbol: {e}") }
+    Error {
+        code: -4,
+        message: format!("missing core symbol: {e}"),
+    }
 }
 
 fn core() -> Result<Arc<Core>, Error> {
@@ -172,7 +203,10 @@ fn core() -> Result<Arc<Core>, Error> {
     CORE.get_or_init(|| Core::load().map(Arc::new).map_err(|e| e.message))
         .as_ref()
         .map(Arc::clone)
-        .map_err(|m| Error { code: -4, message: m.clone() })
+        .map_err(|m| Error {
+            code: -4,
+            message: m.clone(),
+        })
 }
 
 fn cstring(s: &str) -> CString {
@@ -198,9 +232,15 @@ pub struct Logger {
 impl Logger {
     fn from_handle(core: Arc<Core>, handle: *mut c_void) -> Result<Logger, Error> {
         if handle.is_null() {
-            return Err(Error { code: -1, message: core.last_error() });
+            return Err(Error {
+                code: -1,
+                message: core.last_error(),
+            });
         }
-        Ok(Logger { core, handle: handle as usize })
+        Ok(Logger {
+            core,
+            handle: handle as usize,
+        })
     }
 
     fn h(&self) -> *mut c_void {
@@ -221,25 +261,61 @@ impl Logger {
         check(self.core.as_ref(), rc)
     }
 
-    pub fn log(&self, level: &str, component: &str, message: &str, fields_json: Option<&str>) -> Result<(), Error> {
+    pub fn log(
+        &self,
+        level: &str,
+        component: &str,
+        message: &str,
+        fields_json: Option<&str>,
+    ) -> Result<(), Error> {
         self.emit(level, component, message, fields_json)
     }
-    pub fn trace(&self, component: &str, message: &str, fields_json: Option<&str>) -> Result<(), Error> {
+    pub fn trace(
+        &self,
+        component: &str,
+        message: &str,
+        fields_json: Option<&str>,
+    ) -> Result<(), Error> {
         self.emit("trace", component, message, fields_json)
     }
-    pub fn debug(&self, component: &str, message: &str, fields_json: Option<&str>) -> Result<(), Error> {
+    pub fn debug(
+        &self,
+        component: &str,
+        message: &str,
+        fields_json: Option<&str>,
+    ) -> Result<(), Error> {
         self.emit("debug", component, message, fields_json)
     }
-    pub fn info(&self, component: &str, message: &str, fields_json: Option<&str>) -> Result<(), Error> {
+    pub fn info(
+        &self,
+        component: &str,
+        message: &str,
+        fields_json: Option<&str>,
+    ) -> Result<(), Error> {
         self.emit("info", component, message, fields_json)
     }
-    pub fn warn(&self, component: &str, message: &str, fields_json: Option<&str>) -> Result<(), Error> {
+    pub fn warn(
+        &self,
+        component: &str,
+        message: &str,
+        fields_json: Option<&str>,
+    ) -> Result<(), Error> {
         self.emit("warn", component, message, fields_json)
     }
-    pub fn error(&self, component: &str, message: &str, fields_json: Option<&str>) -> Result<(), Error> {
+    pub fn error(
+        &self,
+        component: &str,
+        message: &str,
+        fields_json: Option<&str>,
+    ) -> Result<(), Error> {
         self.emit("error", component, message, fields_json)
     }
-    pub fn fatal(&self, component: &str, message: &str, fields_json: Option<&str>) -> Result<(), Error> {
+    pub fn fatal(
+        &self,
+        component: &str,
+        message: &str,
+        fields_json: Option<&str>,
+    ) -> Result<(), Error> {
         self.emit("fatal", component, message, fields_json)
     }
 
@@ -276,7 +352,9 @@ impl Logger {
 
     pub fn set_level(&self, level: &str) -> Result<(), Error> {
         let l = cstring(level);
-        check(self.core.as_ref(), unsafe { (self.core.set_level)(self.h(), l.as_ptr()) })
+        check(self.core.as_ref(), unsafe {
+            (self.core.set_level)(self.h(), l.as_ptr())
+        })
     }
 
     pub fn flush(&self) -> Result<(), Error> {
@@ -301,7 +379,10 @@ fn check(core: &Core, rc: i32) -> Result<(), Error> {
     if rc == OK {
         Ok(())
     } else {
-        Err(Error { code: rc, message: core.last_error() })
+        Err(Error {
+            code: rc,
+            message: core.last_error(),
+        })
     }
 }
 
@@ -319,9 +400,14 @@ pub fn propagation_header() -> Result<String, Error> {
 
 fn static_text(ptr: *const c_char) -> Result<String, Error> {
     if ptr.is_null() {
-        return Err(Error { code: -1, message: "null string from core".into() });
+        return Err(Error {
+            code: -1,
+            message: "null string from core".into(),
+        });
     }
-    Ok(unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+    Ok(unsafe { CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned())
 }
 
 /// Bootstrap a logger. Glue over `kylinlogger_create`.
@@ -341,8 +427,10 @@ pub fn init(opts: InitOptions) -> Result<Logger, Error> {
     if let Some(v) = opts.test_mode {
         obj.insert("test_mode".into(), serde_json::Value::Bool(v));
     }
-    let json = serde_json::to_string(&serde_json::Value::Object(obj))
-        .map_err(|e| Error { code: -1, message: e.to_string() })?;
+    let json = serde_json::to_string(&serde_json::Value::Object(obj)).map_err(|e| Error {
+        code: -1,
+        message: e.to_string(),
+    })?;
     let c = cstring(&json);
     let handle = unsafe { (core.create)(c.as_ptr()) };
     Logger::from_handle(core, handle)
