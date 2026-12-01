@@ -307,8 +307,9 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
             built = _run([_expand(a, tmp_root, layout) for a in argv], sample_copy, env, timeout)
             notes.append(f"build {argv[0]}: rc={built.returncode}")
             if built.returncode != 0:
-                reason = (built.stderr or built.stdout or "").strip().splitlines()
-                reason = reason[-1] if reason else "build failed"
+                output = "\n".join(part for part in (built.stderr, built.stdout) if part).strip()
+                detail_lines = output.splitlines()[-20:] if output else []
+                reason = "\n".join(detail_lines) or "build failed"
                 return ([{"case": cid, "lang": lang, "platform": platform_name,
                           "status": "SKIP" if missing else "FAIL",
                           "detail": f"build failed: {reason}"} for cid in case_ids], notes)
