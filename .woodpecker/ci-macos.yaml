@@ -68,6 +68,8 @@ steps:
       # ABSOLUTE NDK root: explicit, because the local backend repoints HOME
       # for a step (woodpecker-info §3 — never a ~ lookup).
       ANDROID_NDK_HOME: '/Users/kylin/Library/Android/sdk/ndk/28.2.13676358'
+      GITHUB_TOKEN:
+        from_secret: GH_CI_PUBLIC_TOKEN
     commands:
       - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
       # Pre-release guard: the ci-* track is for -rc PRE-RELEASES only; an official
