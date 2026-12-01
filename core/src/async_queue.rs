@@ -220,9 +220,27 @@ mod tests {
     fn drops_oldest_on_overflow_and_counts() {
         let drained: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let d2 = Arc::clone(&drained);
-        let q = AsyncQueue::new(move |e| d2.lock().unwrap().push(e.message), 4);
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let drain_gate = Arc::clone(&gate);
+        let q = AsyncQueue::new(
+            move |e| {
+                let (lock, cvar) = &*drain_gate;
+                let mut ready = lock.lock().unwrap();
+                while !*ready {
+                    ready = cvar.wait(ready).unwrap();
+                }
+                drop(ready);
+                d2.lock().unwrap().push(e.message);
+            },
+            4,
+        );
         for i in 0..100 {
             q.enqueue(env(&format!("m{i}")));
+        }
+        {
+            let (lock, cvar) = &*gate;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
         }
         q.flush();
         let stats = q.stats();
