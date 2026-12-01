@@ -22,6 +22,13 @@ docs/production
 # the multi-root defect this contract forbids.
 /build/
 
+# Safety net ONLY: `scripts/build.py` always sets CARGO_TARGET_DIR under build/.
+# A raw `cargo build`/`cargo test` in core/ (or an IDE's rust-analyzer) bypasses
+# that redirect and drops a CACHEDIR.TAG-marked cache at core/target/. Ignore
+# that exact stray path so it can never be staged by accident; it is NOT a
+# second artifact root under the script-owned flow.
+/core/target/
+
 # E2E sample scratch: each sample stages its own toolchain output under a local
 # build/ (core cargo tree, Flutter project, staged APK/dex). Same rule as the
 # root artifact dir — generated, never committed.
