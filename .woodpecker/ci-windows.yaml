@@ -42,6 +42,7 @@ steps:
       PRODUCT: kylinlogger
       SCRIPT: scripts/build.py
       OHOS_SDK_ROOT: 'C:\Users\kylin\dev-tools\ohos-sdk'
+      PYTHONIOENCODING: 'utf-8:replace'
     commands:
       - set "TAG=%RELEASE_TAG%"
       - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
