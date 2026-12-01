@@ -194,8 +194,16 @@ def _expand(value: str, run_dir: Path, repo: Path) -> str:
     return value.replace("{run_dir}", str(run_dir)).replace("{repo}", str(repo))
 
 
+def _resolve_tool(tool: str) -> str:
+    if tool == "python" and os.name != "nt" and shutil.which("python") is None:
+        if shutil.which("python3") is not None:
+            return "python3"
+    return tool
+
+
 def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess:
     # Resolve via PATHEXT so `npm`/`npx` work on Windows (shims are .cmd files).
+    argv = [_resolve_tool(argv[0]), *argv[1:]]
     resolved = shutil.which(argv[0])
     if resolved:
         argv = [resolved, *argv[1:]]
@@ -259,7 +267,8 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
     case_ids = [c["id"] for c in catalog["cases"]]
     notes: list[str] = []
 
-    missing = [tool for tool in manifest.get("requires", []) if shutil.which(tool) is None]
+    missing = [tool for tool in manifest.get("requires", [])
+               if shutil.which(_resolve_tool(tool)) is None]
     if missing:
         reason = f"missing toolchain: {', '.join(missing)}"
         return ([{"case": cid, "lang": lang, "platform": platform_name, "status": "SKIP",

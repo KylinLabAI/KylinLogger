@@ -48,6 +48,8 @@ steps:
     commands:
       - set "TAG=%RELEASE_TAG%"
       - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
+      # Use the canonical Node/npm pair; the inherited DevEco node 18 + npm 11 is incompatible.
+      - set "PATH=C:\nvm4w\nodejs;%PATH%"
       # Pre-release guard: the ci-* track is for -rc PRE-RELEASES only; an official
       # vX.Y.Z belongs to the release-* track.
       # Two cmd gotchas this form avoids (both verified on the Windows agent):
