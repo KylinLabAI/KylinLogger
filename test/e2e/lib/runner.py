@@ -302,9 +302,11 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
         env.setdefault("CARGO_HOME", str(cache_root / "cargo"))
         env.setdefault("PUB_CACHE", str(cache_root / "pub"))
         timeout = int(manifest.get("timeout", 300))
+        build_cwd = manifest.get("build_cwd")
 
         for argv in manifest.get("build", []):
-            built = _run([_expand(a, tmp_root, layout) for a in argv], sample_copy, env, timeout)
+            cwd = Path(_expand(build_cwd, tmp_root, layout)) if build_cwd else sample_copy
+            built = _run([_expand(a, tmp_root, layout) for a in argv], cwd, env, timeout)
             notes.append(f"build {argv[0]}: rc={built.returncode}")
             if built.returncode != 0:
                 output = "\n".join(part for part in (built.stderr, built.stdout) if part).strip()

@@ -4,8 +4,9 @@
   "platforms": ["win-x64", "mac-x64", "mac-arm64", "linux-x64", "linux-arm64"],
   "requires": ["node", "npm"],
   "copy": ["wrappers/ts"],
+  "build_cwd": "{repo}/wrappers/ts",
   "build": [
-    ["npm", "install", "--no-audit", "--no-fund", "--prefix", "{repo}/wrappers/ts"]
+    ["npm", "install", "--no-audit", "--no-fund"]
   ],
   "run": ["node", "sample.mjs"],
   "repeat": 2,
