@@ -49,6 +49,7 @@ steps:
       # ABSOLUTE NDK root: explicit, because the local backend repoints HOME
       # for a step (woodpecker-info §3 — never a ~ lookup).
       ANDROID_NDK_HOME: '/Users/kylin/Library/Android/sdk/ndk/28.2.13676358'
+      KYLIN_ARTIFACTS_STORE: '/Users/kylin/.cache/kylin/kylinartifacts-store'
       GITHUB_TOKEN:
         from_secret: GH_CI_PUBLIC_TOKEN
     commands:
