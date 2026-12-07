@@ -1,14 +1,12 @@
 //! redaction-sink — delegates masking of the final envelope to KylinMask
 //! `logger-v1` (ACR-5). No local deny-list and no raw fallback exist here: the
-//! profile (incl. key_denylist) is read from the KylinMask binary package
-//! (`KYLINMASK_DIR` — the vendored package pulled from KylinArtifacts, or a dev
-//! override), and the engine is the published cdylib loaded at runtime over the
-//! stable C ABI (`libloading` dlopen — policy: consume libraries, never
-//! source). Fail-closed: on any engine/parse error the caller writes a safe
-//! `***` placeholder — never the raw envelope.
-
-#[cfg(not(target_arch = "wasm32"))]
-use std::env;
+//! profile (incl. key_denylist) is read from the KylinMask binary package staged
+//! into the app-owned bundle (from KylinArtifacts via the module contract), and
+//! the engine is that published cdylib loaded at runtime over the stable C ABI
+//! (`libloading` dlopen — policy: consume libraries, never source). Resolution
+//! is executable-relative only; no environment variable is a module locator.
+//! Fail-closed: on any engine/parse error the caller writes a safe `***`
+//! placeholder — never the raw envelope.
 
 use crate::envelope::Envelope;
 
@@ -18,12 +16,19 @@ use crate::envelope::Envelope;
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::ffi::{c_char, c_void, CStr};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
-    use libloading::{Library, Symbol};
+    #[cfg(target_os = "windows")]
+    use std::ffi::OsString;
+    #[cfg(target_os = "windows")]
+    use std::os::windows::ffi::OsStringExt;
+    #[cfg(not(target_os = "windows"))]
+    use std::ffi::{c_int, OsStr};
+    #[cfg(not(target_os = "windows"))]
+    use std::ffi::OsStrExt;
 
-    use super::env;
+    use libloading::{Library, Symbol};
 
     /// C-ABI signatures (the stable KylinMask C ABI).
     type CreateFn = unsafe extern "C" fn(*const c_char, usize, *mut i32) -> *mut c_void;
@@ -57,27 +62,98 @@ mod native {
         }
     }
 
-    /// Resolve the packaged native lib: explicit `KYLINMASK_LIB` wins, else the
-    /// platform slot (`lib/<slot>/<name>` or `<slot>/lib/<name>`), else the older
-    /// flat `<KYLINMASK_DIR>/lib/<name>` layout.
-    fn lib_candidates() -> Vec<PathBuf> {
+    /// `dladdr` layout (Unix) and the owning executable path of a live symbol.
+    #[cfg(not(target_os = "windows"))]
+    #[repr(C)]
+    struct DlInfo {
+        dli_fname: *const c_char,
+        dli_fbase: *mut c_void,
+        dli_sname: *const c_char,
+        dli_saddr: *mut c_void,
+    }
+
+    /// Resolve the path of the cdylib that is executing this code — not the
+    /// host process (`python`, `node`, `java`, ...), which may live anywhere.
+    #[cfg(not(target_os = "windows"))]
+    pub(super) fn self_library_path() -> Option<PathBuf> {
+        #[cfg_attr(target_os = "linux", link(name = "dl"))]
+        extern "C" {
+            fn dladdr(addr: *const c_void, info: *mut DlInfo) -> c_int;
+        }
+        let mut info = DlInfo {
+            dli_fname: std::ptr::null(),
+            dli_fbase: std::ptr::null_mut(),
+            dli_sname: std::ptr::null(),
+            dli_saddr: std::ptr::null_mut(),
+        };
+        let rc = unsafe { dladdr(self_library_path as *const () as *const c_void, &mut info) };
+        if rc == 0 || info.dli_fname.is_null() {
+            return None;
+        }
+        let bytes = unsafe { CStr::from_ptr(info.dli_fname) }.to_bytes();
+        Some(PathBuf::from(OsStr::from_bytes(bytes)))
+    }
+
+    /// Windows counterpart: `GetModuleHandleEx(FROM_ADDRESS)` on a symbol in
+    /// this cdylib, then `GetModuleFileNameW` for its absolute path.
+    #[cfg(target_os = "windows")]
+    pub(super) fn self_library_path() -> Option<PathBuf> {
+        // FROM_ADDRESS + UNCHANGED_REFCOUNT: this is a lookup, not a load.
+        const FROM_ADDRESS: u32 = 0x0000_0004;
+        const UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetModuleHandleExW(flags: u32, address: *const u16, module: *mut *mut c_void) -> i32;
+            fn GetModuleFileNameW(module: *mut c_void, path: *mut u16, size: u32) -> u32;
+        }
+        let mut module: *mut c_void = std::ptr::null_mut();
+        let ok = unsafe {
+            GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_REFCOUNT,
+                               self_library_path as *const () as *const u16, &mut module)
+        };
+        if ok == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; 32_768];
+        let len = unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+        if len == 0 || len >= buffer.len() {
+            return None;
+        }
+        Some(PathBuf::from(OsString::from_wide(&buffer[..len])))
+    }
+
+    /// Bundle roots in resolution order. The loaded core library's own directory
+    /// is authoritative (mask/profile are staged beside or above it); the host
+    /// executable is a secondary app-local root for statically linked consumers.
+    /// No environment variable participates.
+    fn bundle_roots() -> Vec<PathBuf> {
+        #[cfg(test)]
+        if let Some(root) = super::tests::bundle_override() {
+            return vec![root];
+        }
         let mut out = Vec::new();
-        if let Ok(lib) = env::var("KYLINMASK_LIB") {
-            if !lib.trim().is_empty() {
-                out.push(PathBuf::from(lib));
+        for path in [self_library_path(), std::env::current_exe().ok()] {
+            let Some(path) = path else { continue };
+            let Some(parent) = path.parent() else { continue };
+            out.push(parent.to_path_buf());
+            if let Some(above) = parent.parent() {
+                out.push(above.to_path_buf());
             }
         }
-        if let Ok(dir) = env::var("KYLINMASK_DIR") {
-            if !dir.trim().is_empty() {
-                let root = Path::new(&dir);
+        out
+    }
+
+    /// Resolve the native module from the app-owned bundle only.
+    pub(super) fn lib_candidates() -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for root in bundle_roots() {
+            for name in LIB_NAMES {
+                out.push(root.join("lib").join(name));
+                out.push(root.join("bin").join(name));
+                out.push(root.join(name));
                 if let Some(slot) = platform_slot() {
-                    for name in LIB_NAMES {
-                        out.push(root.join("lib").join(slot).join(name));
-                        out.push(root.join(slot).join("lib").join(name));
-                    }
-                }
-                for name in LIB_NAMES {
-                    out.push(root.join("lib").join(name));
+                    out.push(root.join("lib").join(slot).join(name));
+                    out.push(root.join(slot).join("lib").join(name));
                 }
             }
         }
@@ -86,22 +162,12 @@ mod native {
 
     /// Candidate logger-v1 profile locations, in priority order. The deny-list
     /// lives in the KylinMask package, never here.
-    fn profile_candidates() -> Vec<PathBuf> {
+    pub(super) fn profile_candidates() -> Vec<PathBuf> {
         let mut out = Vec::new();
-        if let Ok(dir) = env::var("KYLINMASK_DIR") {
-            if !dir.trim().is_empty() {
-                out.push(
-                    Path::new(&dir)
-                        .join("configs")
-                        .join("profiles")
-                        .join("logger-v1.json"),
-                );
-            }
-        }
-        if let Ok(p) = env::var("KYLINMASK_PROFILE") {
-            if !p.trim().is_empty() {
-                out.push(PathBuf::from(p));
-            }
+        for root in bundle_roots() {
+            out.push(root.join("share").join("kylinmask").join("logger-v1.json"));
+            out.push(root.join("lib").join("kylinmask").join("logger-v1.json"));
+            out.push(root.join("configs").join("profiles").join("logger-v1.json"));
         }
         out
     }
@@ -228,8 +294,8 @@ mod native {
 } // end of the host-only `native` module
 
 /// Owns the resolved masking engine for one Logger instance. Resolved at
-/// `init()` time so each Logger honors the env state it was created under
-/// (deterministic for tests, cheap: the logger-v1 profile compiles no regex).
+/// `init()` time (deterministic for tests, cheap: the logger-v1 profile
+/// compiles no regex).
 /// On wasm32 there is no loadable engine and the sink is permanently
 /// FAIL-CLOSED — the caller always writes the `***` placeholder.
 pub struct Redactor {
@@ -311,6 +377,49 @@ pub fn fail_closed(env: &Envelope) -> Envelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    static BUNDLE_OVERRIDE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+    // Rust runs tests in parallel; bundle-override tests must not interleave.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    pub(super) fn bundle_override() -> Option<PathBuf> {
+        BUNDLE_OVERRIDE.get_or_init(|| Mutex::new(None))
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    fn set_bundle_override(path: Option<PathBuf>) {
+        *BUNDLE_OVERRIDE.get_or_init(|| Mutex::new(None)).lock().unwrap() = path;
+    }
+
+    struct BundleGuard<'a> {
+        _serial: MutexGuard<'a, ()>,
+    }
+
+    impl<'a> BundleGuard<'a> {
+        fn new(root: PathBuf) -> Self {
+            let serial = SERIAL.lock().unwrap();
+            set_bundle_override(Some(root));
+            BundleGuard { _serial: serial }
+        }
+    }
+
+    impl Drop for BundleGuard<'_> {
+        fn drop(&mut self) {
+            set_bundle_override(None);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn self_library_path_resolves_a_real_module() {
+        let path = native::self_library_path().expect("self module path must resolve");
+        assert!(path.is_absolute(), "not absolute: {:?}", path);
+        assert!(path.is_file(), "not a real module: {:?}", path);
+    }
 
     fn env_with_fields(fields: serde_json::Map<String, serde_json::Value>) -> Envelope {
         crate::envelope::assemble(crate::envelope::AssembleInput {
@@ -338,23 +447,33 @@ mod tests {
 
     #[test]
     fn no_engine_is_unavailable_and_fail_closed() {
-        let saved_dir = std::env::var_os("KYLINMASK_DIR");
-        let saved_lib = std::env::var_os("KYLINMASK_LIB");
-        let saved_profile = std::env::var_os("KYLINMASK_PROFILE");
-        std::env::remove_var("KYLINMASK_DIR");
-        std::env::remove_var("KYLINMASK_LIB");
-        std::env::remove_var("KYLINMASK_PROFILE");
+        let _guard = BundleGuard::new(PathBuf::from("__kylinlogger_missing_bundle__"));
         let r = Redactor::new();
-        if let Some(d) = saved_dir {
-            std::env::set_var("KYLINMASK_DIR", d);
-        }
-        if let Some(l) = saved_lib {
-            std::env::set_var("KYLINMASK_LIB", l);
-        }
-        if let Some(p) = saved_profile {
-            std::env::set_var("KYLINMASK_PROFILE", p);
-        }
         assert!(!r.available());
         assert!(r.mask(&env_with_fields(serde_json::Map::new())).is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn module_candidates_match_the_staged_bundle_layout() {
+        let root = PathBuf::from("__kylinlogger_bundle_probe__");
+        let _guard = BundleGuard::new(root.clone());
+        let libs = native::lib_candidates();
+        let profiles = native::profile_candidates();
+        assert!(!libs.is_empty());
+        assert!(libs.iter().all(|p| p.starts_with(&root)));
+        assert!(profiles.iter().all(|p| p.starts_with(&root)));
+        assert!(libs.iter().all(|p| !p.to_string_lossy().contains("KYLINMASK")));
+        // Same path `scripts/module_contract.py:stage_modules()` writes.
+        let (subdir, name) = if cfg!(windows) {
+            ("bin", "kylinmask.dll")
+        } else if cfg!(target_os = "macos") {
+            ("lib", "libkylinmask.dylib")
+        } else {
+            ("lib", "libkylinmask.so")
+        };
+        assert!(libs.contains(&root.join(subdir).join(name)),
+                "missing staged module candidate: {:?}", libs);
+        assert!(profiles.contains(&root.join("share").join("kylinmask").join("logger-v1.json")));
     }
 }

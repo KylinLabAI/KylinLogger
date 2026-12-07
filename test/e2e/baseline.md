@@ -3,6 +3,10 @@
 Measured on the Phase 0 host before any sample was added for a later phase.
 Every PASS below points at the exact run that produced it; nothing is assumed.
 
+> Historical snapshot: the module-location variables quoted in this record reflect
+> Phase 0. TODO-008 replaced them with app-owned bundle resolution; the current
+> contract is [`configs/module-contract.json`](../../configs/module-contract.json).
+
 ## Run environment
 
 | Item | Value |

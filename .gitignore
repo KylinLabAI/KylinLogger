@@ -62,3 +62,7 @@ wrappers/kotlin/bin/
 # Vendored binary dependencies (pulled from KylinArtifacts — node_modules analogy,
 # NEVER committed): the KylinMask binary package cache -> vendor/kylinmask/
 vendor/
+
+# Staged native core beside each wrapper package (build output, never committed).
+wrappers/*/native/
+wrappers/python/kylinlogger/native/

@@ -71,7 +71,7 @@ def run_main(runner, measured, extra_args=(), digest="DIGEST-1234"):
                 mock.patch.object(runner, "host_platform", return_value="test-host"), \
                 mock.patch.object(runner, "discover_samples", return_value=samples), \
                 mock.patch.object(runner, "resolve_artifact",
-                                  return_value=({"KYLINLOGGER_LIB": "/fake"}, "synthetic")), \
+                                  return_value=({"KYLINLOGGER_BUNDLE": "/fake"}, "synthetic")), \
                 mock.patch.object(runner, "run_sample",
                                   side_effect=lambda *_args: (
                                       [r for r in raw if r["lang"] == _args[1]["lang"]], [])), \
@@ -126,7 +126,7 @@ class ParityAggregationTest(unittest.TestCase):
                     mock.patch.object(self.runner, "host_platform", return_value="test-host"), \
                     mock.patch.object(self.runner, "discover_samples", return_value=samples), \
                     mock.patch.object(self.runner, "resolve_artifact",
-                                      return_value=({"KYLINLOGGER_LIB": "/fake"}, "synthetic")), \
+                                      return_value=({"KYLINLOGGER_BUNDLE": "/fake"}, "synthetic")), \
                     mock.patch.object(self.runner, "run_sample", side_effect=divergent_rows), \
                     contextlib.redirect_stdout(io.StringIO()):
                 outcome = self.runner.main(["runner.py", "--report", str(report)])

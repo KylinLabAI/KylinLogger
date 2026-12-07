@@ -99,7 +99,9 @@ def resolve_artifact(explicit: str | None, platform_name: str) -> tuple[dict[str
     slug = ARTIFACT_SLUG.get(platform_name, platform_name)
 
     def as_env(directory: Path, source: str):
-        return ({"KYLINLOGGER_DIR": str(directory), "KYLINLOGGER_LIB": str(directory / LIB_NAMES[osname][0])}, source)
+        # Bundle selector only: this names the binary under test, not a module
+        # location. Samples derive the library path from their own staged bundle.
+        return ({"KYLINLOGGER_BUNDLE": str(directory)}, source)
 
     if explicit:
         candidate = Path(explicit).expanduser()
@@ -115,7 +117,9 @@ def resolve_artifact(explicit: str | None, platform_name: str) -> tuple[dict[str
         raise SystemExit(f"--artifact-dir {candidate}: core library for {platform_name} not found "
                          f"(looked for {LIB_NAMES[osname]})")
 
-    for key in ("KYLINLOGGER_DIR", "KYLINLOGGER_LIB"):
+    # Only the bundle selector may come from the harness; module-location
+    # variables are never consulted.
+    for key in ("KYLINLOGGER_BUNDLE",):
         value = os.environ.get(key)
         if not value:
             continue
@@ -286,15 +290,15 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
             shutil.copytree(ROOT / rel, layout / rel, dirs_exist_ok=True)
 
         env = os.environ.copy()
-        # Pass env must be hermetic: a host-level test-mode / log override would
-        # leak into passes that deliberately exercise default-destination
-        # behaviour. KYLINMASK_* is intentionally preserved — Phase 1 exports it
-        # so XL-RED-01 runs against the real package; the `no-mask` pass blanks
-        # both KYLINMASK_LIB and KYLINMASK_DIR to prove fail-closed.
+        # Pass env must be hermetic: module location is owned by the staged
+        # bundle, never inherited from the invoking shell or CI job.
         for key in ("KYLIN_TEST_MODE", "KYLIN_TEST_RUN_ID",
                     "KYLIN_LOG_DIR", "KYLIN_LOG_DEST", "KYLIN_LOG_LEVEL",
                     "KYLIN_CONTAINER", "KUBERNETES_SERVICE_HOST",
-                    "DOCKER_CONTAINER", "KYLIN_CONFIG_DIR"):
+                    "DOCKER_CONTAINER", "KYLIN_CONFIG_DIR",
+                    "KYLINLOGGER_DIR", "KYLINLOGGER_LIB", "KYLINMASK_DIR",
+                    "KYLINMASK_LIB", "KYLINMASK_PROFILE",
+                    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
             env.pop(key, None)
         env.update(artifact_env)
         env["PYTHONUTF8"] = "1"
@@ -332,6 +336,17 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
                 penv["KYLIN_E2E_RUN_DIR"] = str(run_dir)
                 penv["KYLIN_E2E_PLATFORM"] = platform_name
                 penv["KYLIN_E2E_REPO"] = str(layout)
+                if (p.get("bundle") or {}).get("mask_module") == "absent":
+                    # Fail-closed is proved by bundle shape, not by blanking a
+                    # module-location variable in the test process environment.
+                    source = Path(penv.get("KYLINLOGGER_BUNDLE", "")) if penv.get("KYLINLOGGER_BUNDLE") else None
+                    no_mask = run_dir / "bundle-no-mask"
+                    no_mask.mkdir(parents=True, exist_ok=True)
+                    if source and source.is_dir():
+                        for item in source.iterdir():
+                            if item.is_file() and "kylinmask" not in item.name.lower():
+                                shutil.copy2(item, no_mask / item.name)
+                    penv["KYLINLOGGER_BUNDLE"] = str(no_mask)
                 for key, value in (p.get("env") or {}).items():
                     penv[key] = _expand(value, run_dir, layout)
                 argv = list(manifest["run"])

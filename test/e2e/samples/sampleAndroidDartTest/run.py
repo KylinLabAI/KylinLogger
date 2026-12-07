@@ -22,17 +22,9 @@ BASE = f"/data/data/{APP_ID}/files/e2e"
 # remapped here.
 DEVICE_PREFIX = "/data/local/tmp/kylinlogger-e2e"
 FORWARDED = ("KYLIN_E2E_PLATFORM", "KYLIN_LOG_DIR", "KYLIN_TEST_MODE",
-             "KYLIN_TEST_RUN_ID", "KYLINMASK_LIB", "KYLINMASK_DIR")
+             "KYLIN_TEST_RUN_ID")
 DONE_MARKER = "KYLIN_E2E_DONE"
 ERROR_MARKER = "KYLIN_E2E_ERROR"
-
-
-def _forwardable(key: str, value: str | None) -> bool:
-    if value is None:
-        return False
-    # A mask package on the host cannot be loaded by the device, so only a
-    # device-side path (or the no-mask pass's explicit blank) is exported.
-    return not key.startswith("KYLINMASK_") or value == "" or value.startswith("/data/")
 
 
 def _run(adb: str, *args: str, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -60,7 +52,7 @@ def main() -> int:
         "KYLIN_E2E_RUN_DIR": f"{BASE}/run",
     }
     for key in FORWARDED:
-        if _forwardable(key, os.environ.get(key)):
+        if key in os.environ:
             values[key] = _translate(os.environ[key])
 
     extras = [f"--es kylin_args {shlex.quote(' '.join(sys.argv[1:]))}"]

@@ -86,7 +86,7 @@ def main() -> int:
     _run([clangxx, "-std=c++17", "-O2", "-fPIE", "-pie",
           "-I", REPO / "include", "-I", REPO / "wrappers" / "cpp" / "include",
           HERE / "sample.cpp", "-o", exe,
-          "-L", lib_dir, "-lkylinlogger"])
+          "-L", lib_dir, "-lkylinlogger", "-Wl,-rpath,$ORIGIN"])
 
     adb = _which("adb")
     _run([adb, "shell", f"mkdir -p {DEVICE_DIR}"])

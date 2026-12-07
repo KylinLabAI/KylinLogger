@@ -20,10 +20,10 @@ serde_json = "1"
 sha2 = "0.10"
 # One-way dependency (KylinLogger -> KylinMask): the sink dlopens the published
 # KylinMask cdylib (binary package from KylinArtifacts -> vendor cache) over the
-# stable C ABI — policy: consume libraries, never source. The lib path resolves
-# via KYLINMASK_LIB / KYLINMASK_DIR (exported by `scripts/build.py test` when
-# provisioning succeeds; the profile is expected from the KylinMask package and
-# is not yet published, so redaction is fail-closed until it is).
+# stable C ABI — policy: consume libraries, never source. The lib and profile
+# resolve from the app-owned bundle declared in configs/module-contract.json
+# (staged by `scripts/build.py build`/`test`; no module-location variable is
+# read. The profile is not yet published, so redaction is fail-closed until it is).
 # Host-only: `dlopen` does not exist on wasm32 (libloading itself gates its
 # Library/Symbol exports on `cfg(any(unix, windows))`). The wasm32 build uses the
 # fail-closed redaction path in redaction_sink.rs instead — never a raw fallback.

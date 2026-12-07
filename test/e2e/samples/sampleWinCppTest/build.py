@@ -14,10 +14,12 @@ HERE = Path(__file__).resolve().parent
 
 
 def main() -> int:
-    lib_dir = os.environ.get("KYLINLOGGER_DIR", "").strip()
-    if not lib_dir:
-        print("KYLINLOGGER_DIR is not set", file=sys.stderr)
+    bundle = os.environ.get("KYLINLOGGER_BUNDLE", "").strip()
+    if not bundle:
+        print("KYLINLOGGER_BUNDLE (binary-under-test selector) is not set", file=sys.stderr)
         return 2
+    # Link-time search path derived from the selected bundle; not a runtime locator.
+    lib_dir = bundle
     build = HERE / "build"
     configure = ["cmake", "-S", str(HERE), "-B", str(build),
                  f"-DKYLINLOGGER_LIB_DIR={lib_dir}"]

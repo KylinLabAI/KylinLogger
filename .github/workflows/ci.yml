@@ -227,12 +227,10 @@ jobs:
           name: ${{ env.PRODUCT }}-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact }}
           path: assets
       - name: Provision KylinMask (real redaction for XL-RED-01/02)
-        # The harness deliberately does NOT strip KYLINMASK_* from the child env, so
-        # exporting KYLINMASK_DIR here is what makes XL-RED-01/02 run against the
-        # published `logger-v1` profile instead of skipping under fail-closed. The
-        # frozen `deps` entry point materializes the LOCKED package into
-        # vendor/kylinmask, and the absolute KYLINMASK_DIR makes it independent of the
-        # harness's cwd. The store tooling is cloned outside the worktree below.
+        # The frozen `deps` entry point materializes the LOCKED package into the
+        # app-owned bundle during `build`; no module-location variable is exported.
+        # The downloaded release slice under test carries that bundle, so the core
+        # resolves its mask/profile relative to its own loaded path.
         shell: bash
         run: |
           set -euo pipefail
@@ -242,7 +240,6 @@ jobs:
           git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
             "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
             "${RUNNER_TEMP}/KylinArtifacts"
-          echo "KYLINMASK_DIR=${GITHUB_WORKSPACE}/vendor/kylinmask" >> "$GITHUB_ENV"
           python3 scripts/build.py deps --kylinartifacts-dir "${RUNNER_TEMP}/KylinArtifacts"
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}

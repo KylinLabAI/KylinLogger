@@ -55,10 +55,12 @@ def _stage_windows_import_lib(lib_dir: str, build: Path) -> str:
 
 
 def main() -> int:
-    lib_dir = os.environ.get("KYLINLOGGER_DIR")
-    if not lib_dir:
-        print("KYLINLOGGER_DIR is not set", file=sys.stderr)
+    bundle = os.environ.get("KYLINLOGGER_BUNDLE")
+    if not bundle:
+        print("KYLINLOGGER_BUNDLE (binary-under-test selector) is not set", file=sys.stderr)
         return 1
+    # Link-time search path derived from the selected bundle; not a runtime locator.
+    lib_dir = str(Path(bundle))
     wrapper = REPO / "wrappers" / "swift" / "Sources"
     build = HERE / "build"
     build.mkdir(parents=True, exist_ok=True)

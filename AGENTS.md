@@ -168,9 +168,12 @@ Rules:
 
 - Redaction is **always** delegated to KylinMask `logger-v1` — NEVER add a
   local deny-list or raw fallback anywhere in this repo. The core consumes
-  KylinMask **binary-only over its C ABI**; the profile comes from the published
-  KylinMask package (`configs/profiles/logger-v1.json`, via `KYLINMASK_DIR` /
-  `KYLINMASK_LIB` / `KYLINMASK_PROFILE`). Materialize it with the canonical
+  KylinMask **binary-only over its C ABI**; the native module and its
+  `configs/profiles/logger-v1.json` are staged into the app-owned bundle from
+  [`configs/module-contract.json`](configs/module-contract.json) and resolved
+  relative to the loaded core library's own path — never through a module-location
+  environment variable.
+  Materialize it with the canonical
   consumer flow — `python scripts/build.py deps --kylinartifacts-dir <store checkout>`
   (`kyart install --frozen`, pinned by `kylinartifacts.lock`) — **never** by cloning
   the KylinArtifacts git repo or vendoring source. When the package is absent the

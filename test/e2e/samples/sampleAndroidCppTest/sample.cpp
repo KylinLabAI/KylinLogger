@@ -1,7 +1,7 @@
 // sampleWinCppTest — E2E sample for the C++ wrapper (plan §3.3).
 //
 // Asserts on output only; every behaviour comes from the single Rust core
-// loaded through KYLINLOGGER_DIR / KYLINLOGGER_LIB. One result JSON per case.
+// loaded from its bundle-relative path. One result JSON per case.
 #include "kylinlogger.hpp"
 
 #include <algorithm>

@@ -4,11 +4,10 @@ Thin Python binding (glue only) over the KylinLogger core C ABI — see
 [`../../wrappers/README.md`](../../wrappers/README.md) and
 [`../../include/kylinlogger.h`](../../include/kylinlogger.h).
 
-Zero-dependency: `ctypes` (stdlib) loads the core binary at runtime in the
-`KYLINLOGGER_LIB` (library file) → `KYLINLOGGER_DIR[/lib]` → OS-loader order. There
-is no in-tree fallback path: the repo's single artifact root is `build/`, whose name
-is host-dependent, so `scripts/build.py` supplies the variables. No business logic
-lives here — all behavior is in the Rust core.
+Zero-dependency: `ctypes` (stdlib) loads the core binary from the package-owned
+bundle (`<package>/native/`, then the installed prefix's `lib/`/`bin/`). No
+environment variable locates a module. No business logic lives here — all behavior
+is in the Rust core.
 
 ```python
 from kylinlogger import init
@@ -20,8 +19,8 @@ logger.flush()
 Smoke test against the real core binary:
 
 ```bash
-python scripts/build.py test --lang python --strict          # the engine exports the env
+python scripts/build.py test --lang python --strict          # stages the core into the package bundle
 
-# ...or by hand, with the directory `build` printed (no in-tree fallback exists):
-KYLINLOGGER_DIR=<repo>/build/<os>-<arch>/release python wrappers/python/smoke.py
+# ...or by hand, after a build staged the core into wrappers/python/native/:
+python wrappers/python/smoke.py
 ```

@@ -33,12 +33,10 @@ compiles the Android set with `javac`/`d8` and runs the Kotlin facade unchanged.
 
 - A wrapper's public API follows its language's conventions, but semantics are
   **exactly** the core's — no wrapper-private features (§4 rule 3).
-- The core binary is **not embedded**; it is loaded at runtime by
-  "product+version+platform": `KYLINLOGGER_LIB` (the library FILE) →
-  `KYLINLOGGER_DIR[/lib]` → the OS loader path. There is deliberately **no**
-  in-tree fallback, because the single artifact root `build/` is host-dependent;
-  `scripts/build.py` prints both after `build` and exports both for every `test`
-  smoke — §4 rule 2.
+- The core binary is **not embedded**; it is loaded at runtime from the package
+  bundle (`<package>/native/`, then the installed prefix's `lib/`/`bin/`). No
+  environment variable locates a module. The module paths are declared once in
+  `configs/module-contract.json` and staged by `scripts/build.py` — §4 rule 2.
 - The wrapper never re-implements redaction, envelope, levels, trace, device id,
   destinations, or rotation.
 - ABI limitation: strings cross the boundary as UTF-8, NUL-terminated
