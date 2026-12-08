@@ -80,6 +80,27 @@ class ModuleContractTests(unittest.TestCase):
             self.assertIn("kylinmask_unavailable", str(caught.exception))
             self.assertIn("scripts/build.py deps", str(caught.exception))
 
+    def test_unsupported_platform_slice_does_not_crash_staging(self):
+        with tempfile.TemporaryDirectory(prefix="kylinlogger-module-test-") as temp:
+            temp_root = Path(temp)
+            original = mc.VENDOR_MASK
+            mc.VENDOR_MASK = temp_root / "absent"
+            try:
+                staged = mc.stage_modules(temp_root / "build", "ohos-arm64")
+            finally:
+                mc.VENDOR_MASK = original
+            self.assertEqual(staged["modules"], {})
+            self.assertIsNone(staged.get("profile"))
+            with self.assertRaises(FileNotFoundError) as caught:
+                with tempfile.TemporaryDirectory(prefix="kylinlogger-module-test-") as required:
+                    original = mc.VENDOR_MASK
+                    mc.VENDOR_MASK = Path(required) / "absent"
+                    try:
+                        mc.stage_modules(Path(required) / "build", "ohos-arm64", require_mask=True)
+                    finally:
+                        mc.VENDOR_MASK = original
+            self.assertIn("kylinmask_unavailable", str(caught.exception))
+
     def test_strict_staging_requires_the_mask_profile(self):
         import build
         with tempfile.TemporaryDirectory(prefix="kylinlogger-module-test-") as temp:

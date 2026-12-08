@@ -1258,8 +1258,14 @@ def _stage_module_bundle(root, platform_slug, core_lib=None, strict=False):
     """
     mc.load_contract()
     staged = mc.stage_modules(root, platform_slug, core_lib)
+    mask_name = mc.native_file_name("kylinmask", platform_slug)
     if "kylinmask" not in staged["modules"]:
-        expected = mc.VENDOR_MASK / "lib" / platform_slug / mc.native_file_name("kylinmask", platform_slug)
+        expected = mc.VENDOR_MASK / "lib" / platform_slug / (mask_name or "<no-slice>")
+        if mask_name is None:
+            # The contract has no KylinMask slice for this target (e.g. ohos):
+            # fail-closed redaction is the declared behaviour, not a staging gap.
+            log("  kylinmask has no %s slice — redaction stays FAIL-CLOSED (values '***')" % platform_slug)
+            return staged
         message = mc.missing_module_message("kylinmask", expected)
         if strict:
             fail(message)

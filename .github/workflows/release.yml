@@ -162,6 +162,22 @@ jobs:
           path: build/.cache
           key: build-cache-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/package-lock.json', '**/go.sum', '**/wrappers/dart/pubspec.lock') }}
           restore-keys: build-cache-${{ runner.os }}-
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Strict staging now requires the locked KylinMask slice BEFORE build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (frozen deps, before strict staging)
+        shell: bash
+        run: python3 "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Build + package (--strict is MANDATORY in CI)
         # `shell: bash` is REQUIRED on the windows row (`"$SCRIPT"` is not pwsh).
         shell: bash

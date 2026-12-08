@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run sampleWinSwiftTest from its own bundle (no module-location variables)."""
+import os
 import subprocess
 import sys
 from pathlib import Path

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the cgo-linked Go sample, forwarding `--cases`."""
+import os
 import subprocess
 import sys
 from pathlib import Path

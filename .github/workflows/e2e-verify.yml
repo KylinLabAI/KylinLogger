@@ -243,6 +243,25 @@ jobs:
           path: build/.cache
           key: build-cache-ios-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: build-cache-ios-
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Strict staging now requires the locked KylinMask slice BEFORE build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (frozen deps, before strict staging)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Build device + simulator slices and the XCFramework (script-owned)
         # ios-arm64 is not the macOS host's native target, so --allow-cross is
         # explicit (ScriptContract §3.2). A missing slice or Apple toolchain
@@ -374,6 +393,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Strict staging now requires the locked KylinMask slice BEFORE build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (frozen deps, before strict staging)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Build the published iOS asset (script-owned, ONE invocation)
         shell: bash
         run: |
@@ -437,6 +475,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Strict staging now requires the declared dependency closure BEFORE build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (frozen deps, before strict staging)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Build the published ohos-arm64 asset (script-owned, ONE invocation)
         # `runs-on: [self-hosted, ohos]` is the plan §5.1 agent: it exports
         # OHOS_SDK_ROOT (native clang) and has the OHOS NDK / Rust target.

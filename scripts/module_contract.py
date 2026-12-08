@@ -82,8 +82,9 @@ def os_key_for(slug: str) -> str:
     return slug.split("-", 1)[0]
 
 
-def native_file_name(module_id: str, slug: str, path: Path | None = None) -> str:
-    return module_by_id(module_id, path)["native_file_names"][os_key_for(slug)]
+def native_file_name(module_id: str, slug: str, path: Path | None = None) -> str | None:
+    """Return the native file for a platform slice, or None when unsupported."""
+    return module_by_id(module_id, path)["native_file_names"].get(os_key_for(slug))
 
 
 def bundle_dir(root: Path, slug: str) -> Path:
@@ -101,6 +102,8 @@ def sha256_file(path: Path) -> str:
 
 def _find_materialized_mask(slug: str) -> Path | None:
     name = native_file_name("kylinmask", slug)
+    if not name:
+        return None
     candidates = [
         VENDOR_MASK / "lib" / slug / name,
         VENDOR_MASK / slug / "lib" / name,
@@ -133,7 +136,8 @@ def stage_modules(root: Path, slug: str, core_lib: Path | None = None,
             "expected": bundle_dir(root, slug) / core_lib.name,
         }
     mask = _find_materialized_mask(slug)
-    expected = VENDOR_MASK / "lib" / slug / native_file_name("kylinmask", slug)
+    mask_name = native_file_name("kylinmask", slug)
+    expected = VENDOR_MASK / "lib" / slug / (mask_name or "<no-slice>")
     if mask is None:
         if require_mask:
             raise FileNotFoundError(missing_module_message("kylinmask", expected))

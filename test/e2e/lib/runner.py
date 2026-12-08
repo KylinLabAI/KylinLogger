@@ -57,6 +57,14 @@ LIB_NAMES = {
     "ohos": ["libkylinlogger.so"],
     "ios": ["libkylinlogger.dylib"],
 }
+MASK_NAMES = {
+    "win": ["kylinmask.dll", "libkylinmask.dll"],
+    "mac": ["libkylinmask.dylib"],
+    "linux": ["libkylinmask.so"],
+    "android": ["libkylinmask.so"],
+    "ohos": ["libkylinmask.so"],
+    "ios": ["libkylinmask.dylib"],
+}
 
 
 def _load_normalize():
@@ -91,6 +99,76 @@ def host_platform() -> str:
 
 def _has_lib(directory: Path, osname: str) -> bool:
     return any((directory / name).is_file() for name in LIB_NAMES[osname])
+
+
+def _is_mask_path(root: Path, path: Path) -> bool:
+    """True for a KylinMask native/profile inside a bundle; never for the core."""
+    return "kylinmask" in path.relative_to(root).as_posix().lower()
+
+
+def _quarantine_mask_files(root: Path, quarantine: Path, tag: str) -> list[tuple[Path, Path]]:
+    """Move bundle-owned KylinMask files aside, preserving their relative paths."""
+    if not root.is_dir():
+        return []
+    moved: list[tuple[Path, Path]] = []
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        if not _is_mask_path(root, path):
+            continue
+        destination = quarantine / tag / path.relative_to(root)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(path), str(destination))
+        moved.append((path, destination))
+    return moved
+
+
+def _restore_mask_files(moved: list[tuple[Path, Path]]) -> None:
+    """Restore quarantined files after the dedicated pass finishes."""
+    for original, quarantined in reversed(moved):
+        if original.exists():
+            continue
+        original.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(quarantined), str(original))
+
+
+def _find_core_file(source: Path, osname: str, arch: str) -> Path | None:
+    """Find the selected core binary without consulting any module-location env."""
+    for directory in (source, source / "lib", source / "lib" / LIB_DIR_OS[osname] / arch):
+        for name in LIB_NAMES[osname]:
+            candidate = directory / name
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _stage_bundle_into(source: Path, targets: list[Path], osname: str, arch: str) -> bool:
+    """Copy the selected bundle beside every binary/wrapper that will load it."""
+    core = _find_core_file(source, osname, arch)
+    if core is None:
+        return False
+    mask_files: dict[str, Path] = {}
+    for name in MASK_NAMES[osname]:
+        for candidate in source.rglob(name):
+            if candidate.is_file():
+                mask_files[name] = candidate
+                break
+    profiles = (source / "share" / "kylinmask" / "logger-v1.json",
+                source / "lib" / LIB_DIR_OS[osname] / arch / "share" / "kylinmask" / "logger-v1.json")
+    profile = next((item for item in profiles if item.is_file()), None)
+    seen: set[Path] = set()
+    for target in targets:
+        resolved = target.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(core, target / core.name)
+        for name, mask in mask_files.items():
+            shutil.copy2(mask, target / name)
+        if profile is not None:
+            destination = target / "share" / "kylinmask" / "logger-v1.json"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(profile, destination)
+    return True
 
 
 def resolve_artifact(explicit: str | None, platform_name: str) -> tuple[dict[str, str], str]:
@@ -320,6 +398,23 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
                           "status": "SKIP" if missing else "FAIL",
                           "detail": f"build failed: {reason}"} for cid in case_ids], notes)
 
+        # The wrappers resolve the core from their own package/binary bundle.
+        # Stage the selected artifact there (and beside compiled samples) so a
+        # clean environment proves the installed shape, not shell inheritance.
+        selector = artifact_env.get("KYLINLOGGER_BUNDLE", "")
+        bundle_source = Path(selector) if selector else None
+        if bundle_source and bundle_source.is_dir():
+            osname, _, arch = platform_name.partition("-")
+            bundle_targets = [sample_copy / "native", sample_copy / "lib", sample_copy / "bin",
+                              sample_copy / "build", sample_copy / "build" / "lib",
+                              sample_copy / "build" / "native"]
+            bundle_targets += [path for path in layout.glob("wrappers/**/native") if path.is_dir()]
+            if not _stage_bundle_into(bundle_source, bundle_targets, osname, arch):
+                detail = f"no core library found in selected bundle {bundle_source}"
+                notes.append(detail)
+                return ([{"case": cid, "lang": lang, "platform": platform_name,
+                          "status": "FAIL", "detail": detail} for cid in case_ids], notes)
+
         results: list[dict] = []
         passes = manifest.get("passes") or [{"name": "default"}]
         # Cases owned by a dedicated pass must not also run in the default pass:
@@ -336,17 +431,6 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
                 penv["KYLIN_E2E_RUN_DIR"] = str(run_dir)
                 penv["KYLIN_E2E_PLATFORM"] = platform_name
                 penv["KYLIN_E2E_REPO"] = str(layout)
-                if (p.get("bundle") or {}).get("mask_module") == "absent":
-                    # Fail-closed is proved by bundle shape, not by blanking a
-                    # module-location variable in the test process environment.
-                    source = Path(penv.get("KYLINLOGGER_BUNDLE", "")) if penv.get("KYLINLOGGER_BUNDLE") else None
-                    no_mask = run_dir / "bundle-no-mask"
-                    no_mask.mkdir(parents=True, exist_ok=True)
-                    if source and source.is_dir():
-                        for item in source.iterdir():
-                            if item.is_file() and "kylinmask" not in item.name.lower():
-                                shutil.copy2(item, no_mask / item.name)
-                    penv["KYLINLOGGER_BUNDLE"] = str(no_mask)
                 for key, value in (p.get("env") or {}).items():
                     penv[key] = _expand(value, run_dir, layout)
                 argv = list(manifest["run"])
@@ -364,6 +448,33 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
                     cases = []
                 if cases:
                     argv += ["--cases", ",".join(cases)]
+
+                mask_moved: list[tuple[Path, Path]] = []
+                if (p.get("bundle") or {}).get("mask_module") == "absent":
+                    # Fail-closed is proved by removing the module from the
+                    # binary-under-test bundle, not by blanking an env var that
+                    # the runtime no longer reads.
+                    selector = penv.get("KYLINLOGGER_BUNDLE", "")
+                    source = Path(selector) if selector else None
+                    quarantine = run_dir / "mask-quarantine"
+                    roots = [layout]
+                    if source and source.is_dir() and source.resolve() != layout.resolve():
+                        roots.append(source)
+                    seen: set[Path] = set()
+                    for root in roots:
+                        resolved = root.resolve()
+                        if resolved in seen:
+                            continue
+                        seen.add(resolved)
+                        tag = "layout" if root == layout else "bundle"
+                        mask_moved += _quarantine_mask_files(root, quarantine, tag)
+                    if not mask_moved:
+                        detail = ("no KylinMask module/profile found beside the binary under test; "
+                                  "XL-RED-03 cannot prove fail-closed from bundle shape")
+                        results.extend({"case": cid, "lang": lang, "platform": platform_name,
+                                        "status": "FAIL", "detail": detail} for cid in cases)
+                        notes.append("no-mask pass: " + detail)
+                        continue
                 done += 1
                 try:
                     proc = _run(argv, sample_copy, penv, timeout)
@@ -373,6 +484,8 @@ def run_sample(sample_dir: Path, manifest: dict, artifact_env: dict, artifact_no
                                     "status": "FAIL", "detail": f"sample timed out after {timeout}s"})
                     notes.append(f"{p.get('name')} rep{rep}: timeout")
                     continue
+                finally:
+                    _restore_mask_files(mask_moved)
                 notes.append(f"pass {p.get('name')} rep{rep}: rc={proc.returncode}")
                 if proc.returncode != 0:
                     tail = (proc.stderr or proc.stdout or "").strip().splitlines()
