@@ -261,9 +261,8 @@ build/
 ├─ host/<config>/{obj,bin}             # build-machine tools (used during cross-compilation)
 └─ <platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}
 │     ├─ obj/cargo/                     # CARGO_TARGET_DIR — the Rust core's intermediates
-│     ├─ lib/                           # the native library FILE (KYLINLOGGER_LIB = lib/<name>;
-│     │                                 #   KYLINLOGGER_DIR = this <config> root — the two forms
-│     │                                 #   the wrappers probe, both set by `build` (printed) and `test`)
+│     ├─ lib/                           # app-owned native module bundle (paths from configs/module-contract.json;
+│     │                                 #   wrappers resolve from their package, never from an env var)
 │     ├─ stage/                         # install prefix: include/ + lib/<os>/<arch>/ (OFF-CONTRACT — see Known defect)
 │     ├─ test/                          # every `test` subcommand's redirected working tree
 │     └─ pkg/                           # the delivery-ready tarballs (output of `build`)
@@ -313,8 +312,8 @@ CI runs one native runner per OS and covers the whole production matrix from the
 
 ## KylinMask (one-way binary dependency)
 
-The core's redaction sink delegates to the **published KylinMask binary package** (`KYLINMASK_DIR` / `KYLINMASK_LIB` /
-`KYLINMASK_PROFILE`); it is never built from source here. The package is consumed via the canonical KylinArtifacts
+The core's redaction sink delegates to the **published KylinMask binary package**, which is staged into the
+app-owned bundle recorded in `configs/module-contract.json`; it is never built from source here. The package is consumed via the canonical KylinArtifacts
 consumer flow, **not** by cloning the KylinArtifacts git repo or hand-copying a binary:
 
 ```bash
@@ -328,9 +327,9 @@ never auto-latest) and every entry is verified against `platforms[<os-arch>].sha
 the lock to already carry a row for this host's platform (offline CI); without it a missing platform row is appended
 and verified. There is no repo-specific `pull-<sdk>.py` helper — one entry point, the script.
 
-`test`/`build` export that env contract when a package is present in `vendor/kylinmask/` (or `KYLINMASK_DIR`). When it
-is absent the suite prints a loud `!! KylinMask package absent — redaction stays FAIL-CLOSED` and continues: **never** a
-raw fallback, never a source checkout — which is why CI runs `deps` before its first `test`/`build`.
+`test`/`build` stage that package from `vendor/kylinmask/` into the app-owned bundle. When it is absent the suite
+prints a loud `!! ... redaction stays FAIL-CLOSED` and continues: **never** a raw fallback, never a source checkout —
+which is why CI runs `deps` before its first `test`/`build`.
 
 ## Cross-language conformance
 

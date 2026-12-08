@@ -82,36 +82,32 @@ public final class KylinLogger implements AutoCloseable {
             names.add("libkylinlogger.so");
         }
         List<Path> candidates = new ArrayList<>();
-        String explicit = System.getenv("KYLINLOGGER_LIB");
-        if (explicit != null && !explicit.isBlank()) {
-            candidates.add(Path.of(explicit));
+        Path classes = null;
+        try {
+            classes = Path.of(KylinLogger.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI());
+        } catch (Exception ignored) {
+            // no code source (e.g. a generated class) — bundle candidates stay empty
         }
-        String dir = System.getenv("KYLINLOGGER_DIR");
-        if (dir != null && !dir.isBlank()) {
+        Path root = classes == null ? null : classes.getParent();
+        if (root != null) {
+            Path prefix = root.getParent();
             for (String n : names) {
-                candidates.add(Path.of(dir, "lib", n));
-                candidates.add(Path.of(dir, n));
+                candidates.add(root.resolve("native").resolve(n));
+                if (prefix != null) {
+                    candidates.add(prefix.resolve("lib").resolve(n));
+                    candidates.add(prefix.resolve("bin").resolve(n));
+                }
             }
         }
-        // No in-tree fallback path: the repo has a single artifact root
-        // (build/<platform>/<config>/lib) whose name depends on the host, so the
-        // library is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR — both
-        // exported by `scripts/build.py build` and `scripts/build.py test`.
         for (Path p : candidates) {
             if (Files.isRegularFile(p)) {
                 return SymbolLookup.libraryLookup(p, LIB_ARENA);
             }
         }
-        for (String n : names) {
-            try {
-                return SymbolLookup.libraryLookup(n, LIB_ARENA);
-            } catch (IllegalArgumentException ignored) {
-                // try next
-            }
-        }
-        throw new KylinLoggerException("KylinLogger core library not found. Set KYLINLOGGER_LIB / "
-                + "KYLINLOGGER_DIR or build it with: python scripts/build.py build --lang rust --strict. "
-                + "Tried: " + candidates);
+        throw new KylinLoggerException("kylinlogger_unavailable: core library not found under "
+                + "the package bundle. Materialize it with 'python scripts/build.py build --lang "
+                + "rust --strict'. Tried: " + candidates);
     }
 
     private static MethodHandle down(String name, FunctionDescriptor fd) {

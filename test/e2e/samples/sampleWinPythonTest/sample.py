@@ -2,7 +2,7 @@
 """sampleWinPythonTest — E2E sample for the Python wrapper (plan §3.3).
 
 Asserts on output only; all behavior comes from the single Rust core loaded
-through KYLINLOGGER_DIR / KYLINLOGGER_LIB. Emits one result JSON per case.
+from its package bundle. Emits one result JSON per case.
 """
 from __future__ import annotations
 

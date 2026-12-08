@@ -152,7 +152,7 @@ def main() -> int:
     jni_lib = build / "libkylinlogger_jni.so"
     _run([clangxx, "-std=c++17", "-O2", "-shared", "-fPIC",
           "-I", REPO / "include", JNI_SHIM, "-o", jni_lib,
-          "-L", lib_dir, "-lkylinlogger"])
+          "-L", lib_dir, "-lkylinlogger", "-Wl,-rpath,$ORIGIN"])
 
     cxx_shared = (ndk / "toolchains" / "llvm" / "prebuilt"
                   / sorted(item.name for item in (ndk / "toolchains" / "llvm" / "prebuilt").iterdir() if item.is_dir())[-1]

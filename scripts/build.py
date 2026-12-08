@@ -28,10 +28,13 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import zipfile
 import zlib
 from pathlib import Path
+
+import module_contract as mc
 
 PRODUCT = "kylinlogger"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -705,9 +708,9 @@ def _assert_producible(platform_slug):
 
 
 # KylinMask one-way binary dependency (KylinLogger -> KylinMask): consumed ONLY as
-# the published binary package, never as source. KYLINMASK_DIR / KYLINMASK_LIB /
-# KYLINMASK_PROFILE is the env contract the core's redaction sink reads; when the
-# package is absent the sink stays FAIL-CLOSED (values masked to '***').
+# the published binary package, never as source. The package is staged into the
+# app-owned bundle by configs/module-contract.json; no environment variable is a
+# module locator. When the package is absent the sink stays FAIL-CLOSED ('***').
 #
 # The package is materialized by the canonical consumer flow — NOT by cloning the
 # KylinArtifacts git repo or hand-copying a binary. `kylinartifacts.json` declares
@@ -719,7 +722,11 @@ def _assert_producible(platform_slug):
 # serves the whole matrix (and `--strict` refuses a lock that lacks this host's row).
 KYLINMASK_PRODUCT = "kylinmask"
 KYLINMASK_VENDOR = REPO_ROOT / "vendor" / "kylinmask"
-KYLINMASK_LIB_NAMES = ("libkylinmask.dylib", "libkylinmask.so", "kylinmask.dll", "libkylinmask.dll")
+MODULE_LOCATION_VARS = (
+    "KYLINLOGGER_LIB", "KYLINLOGGER_DIR", "KYLINLOGGER_JNI_LIB",
+    "KYLINMASK_DIR", "KYLINMASK_LIB", "KYLINMASK_PROFILE",
+    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+)
 
 
 def _run(cmd, cwd=None, env=None, check=True):
@@ -740,8 +747,12 @@ def _run(cmd, cwd=None, env=None, check=True):
     if env:
         child_env = dict(os.environ)
         # Keep EMPTY values (as the scaffold's run() does): an explicit VAR="" is a
-        # deliberate override (e.g. clearing KYLINMASK_DIR), not an omission.
+        # deliberate override, not an omission.
         child_env.update({str(key): str(value) for key, value in env.items() if value is not None})
+        # The bundle owns module locations: never let an inherited shell variable
+        # slip past _clean_env through this generic subprocess helper.
+        for key in MODULE_LOCATION_VARS:
+            child_env.pop(key, None)
     log("  $ " + " ".join(argv))
     if DRY_RUN:
         return 0
@@ -1106,7 +1117,7 @@ def _assemble_ios_xcframework(root, stage, config):
     log("  XCFramework: device + both simulator slices -> %s" % out)
 
 
-def _build_core_package(root, platform_slug, config, version):
+def _build_core_package(root, platform_slug, config, version, strict=False):
     """`--lang rust`: build the native core -> `<product>-<version>-<platform>.tar.gz`."""
     if DRY_RUN:
         log("  [dry-run] would stage the _build_core_package artifacts")
@@ -1133,7 +1144,7 @@ def _build_core_package(root, platform_slug, config, version):
         if sibling.is_file():
             libs.append(sibling)
     os_name, _, arch = platform_slug.partition("-")
-    # per-platform working dir; `build` prints KYLINLOGGER_LIB=<root>/lib (direct connect)
+    # per-platform working dir; modules are staged into the app-owned bundle.
     (root / "lib").mkdir(parents=True, exist_ok=True)
     # install prefix (OutputFolder §2 / §4): stage/{include, lib/<os>/<arch>}
     stage = root / "stage"
@@ -1142,6 +1153,23 @@ def _build_core_package(root, platform_slug, config, version):
     for item in libs:
         shutil.copy2(str(item), str(root / "lib" / item.name))
         shutil.copy2(str(item), str(destination / item.name))
+    # The published slice must carry the SAME dependency closure the runtime
+    # resolves from the core's own directory (module contract §5). Staging is
+    # strict in CI: a missing KylinMask native must never ship a silent
+    # fail-closed artifact after `deps` was supposed to materialize it.
+    staged = _stage_module_bundle(root, platform_slug, None, strict=strict)
+    for item in staged["modules"].values():
+        if item["path"].parent == destination:
+            continue
+        shutil.copy2(str(item["path"]), str(destination / item["path"].name))
+    if staged.get("profile"):
+        # Install prefix copy AND module-directory copy: the published slice
+        # nests the core at lib/<os>/<arch>/, so the profile must sit at
+        # lib/<os>/<arch>/share/kylinmask/ as well as share/kylinmask/.
+        for profile_dir in (stage / "share" / "kylinmask",
+                            destination / "share" / "kylinmask"):
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(staged["profile"]), str(profile_dir / staged["profile"].name))
     if INCLUDE_DIR.is_dir():
         shutil.copytree(str(INCLUDE_DIR), str(stage / "include"), dirs_exist_ok=True)
     if platform_slug == IOS_DEVICE_SLUG:
@@ -1221,34 +1249,64 @@ def _build_binding(lang, root, platform_slug, config, version, strict=False):
         _tar_tree(stage, root / "pkg" / asset_name(version, "any", ".tar.gz", language=token))
 
 
-def _kylinmask_env(env):
-    """Export the KYLINMASK_* contract when a package is present (never fatal)."""
-    package = os.environ.get("KYLINMASK_DIR", "").strip()
-    if not package and (KYLINMASK_VENDOR / "lib").is_dir():
-        package = str(KYLINMASK_VENDOR)
-    if not package:
-        log("  !! KylinMask package absent — redaction stays FAIL-CLOSED (values '***')")
-        return env
-    env["KYLINMASK_DIR"] = package
-    lib = os.environ.get("KYLINMASK_LIB", "").strip()
-    if not lib or not os.path.isfile(lib):
-        lib = ""
-        for name in KYLINMASK_LIB_NAMES:
-            candidate = Path(package) / "lib" / name
-            if candidate.is_file():
-                lib = str(candidate)
-                break
-    if lib:
-        lib_dir = str(Path(lib).parent)
-        env["KYLINMASK_LIB"] = lib
-        for var in ("PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
-            env[var] = lib_dir + os.pathsep + env.get(var, "")
-    else:
-        log("  !! KylinMask native lib absent — redaction stays FAIL-CLOSED (values '***')")
-    profile = Path(package) / "configs" / "profiles" / "logger-v1.json"
-    if profile.is_file():
-        env["KYLINMASK_PROFILE"] = str(profile)
-    return env
+def _stage_module_bundle(root, platform_slug, core_lib=None, strict=False):
+    """Stage declared modules into the app-owned build bundle (never via env vars).
+
+    The KylinMask package is optional by declared product contract (fail-closed
+    masking when absent); a present-but-missing or wrong-slice native module is a
+    hard error. The core library is always staged for every wrapper that loads it.
+    """
+    mc.load_contract()
+    staged = mc.stage_modules(root, platform_slug, core_lib)
+    mask_name = mc.native_file_name("kylinmask", platform_slug)
+    if "kylinmask" not in staged["modules"]:
+        expected = mc.VENDOR_MASK / "lib" / platform_slug / (mask_name or "<no-slice>")
+        if mask_name is None:
+            # The contract has no KylinMask slice for this target (e.g. ohos):
+            # fail-closed redaction is the declared behaviour, not a staging gap.
+            log("  kylinmask has no %s slice — redaction stays FAIL-CLOSED (values '***')" % platform_slug)
+            return staged
+        message = mc.missing_module_message("kylinmask", expected)
+        if strict:
+            fail(message)
+        log("  !! " + message + " — redaction stays FAIL-CLOSED (values '***')")
+    elif not staged.get("profile"):
+        expected_profile = mc.VENDOR_MASK / "configs" / "profiles" / "logger-v1.json"
+        message = mc.missing_module_message("kylinmask-profile", expected_profile)
+        if strict:
+            fail(message + " (the native module without its profile can never enable redaction)")
+        log("  !! " + message + " — redaction stays FAIL-CLOSED (values '***')")
+    for item in staged["modules"].values():
+        log("  staged %s (sha256 %s)" % (item["path"], item["sha256"]))
+    return staged
+
+
+def _stage_wrapper_native(core_lib, platform_slug, test_root=None):
+    """Place the core beside each wrapper package so it resolves from its package.
+
+    The staged bytes are build output (gitignored), not committed dependency bytes.
+    A test-bundle copy keeps the executable-relative layout for compiled bindings
+    whose classes/binaries live under the test root.
+    """
+    if core_lib is None or DRY_RUN:
+        return
+    name = mc.native_file_name("kylinlogger", platform_slug)
+    if test_root is not None:
+        target_dir = test_root / "native"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / name).write_bytes(core_lib.read_bytes())
+    for child in sorted(WRAPPERS_DIR.iterdir()):
+        if not child.is_dir():
+            continue
+        # Python's import package is one level below the wrapper folder.
+        target_dir = (child / "kylinlogger" / "native") if child.name == "python" else (child / "native")
+        if not any((child / marker).is_file() for marker in
+                   ("pyproject.toml", "Cargo.toml", "package.json", "pubspec.yaml",
+                    "go.mod", "build.gradle", "Package.swift", "CMakeLists.txt")):
+            continue
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / name
+        target.write_bytes(core_lib.read_bytes())
 
 
 def _conformance_env(env):
@@ -1278,18 +1336,23 @@ def _conformance_env(env):
     return env
 
 
+def _clean_env(base=None):
+    """Drop every inherited module-location variable before a module-dependent run."""
+    env = dict(os.environ if base is None else base)
+    for key in MODULE_LOCATION_VARS:
+        env.pop(key, None)
+    return env
+
+
 def _smoke_env(root, platform_slug, config):
-    """Env every binding smoke needs: the REAL core binary + KylinMask + the fixture."""
+    """Stage the REAL modules into the bundle, then return a clean conformance env."""
     lib = _find_core_lib(root / "cargo", platform_slug, config)
     if lib is None:
         log("  info: core library absent in the test tree — building it for the smokes")
         lib = _build_core(root / "cargo", platform_slug, config)
-    env = _kylinmask_env(dict(os.environ))
-    # Export BOTH documented lookup forms: LIB is the library FILE, DIR the
-    # directory holding it (every wrapper probes `<DIR>/lib/<name>`, then `<DIR>/<name>`).
-    env["KYLINLOGGER_LIB"] = str(lib)
-    env["KYLINLOGGER_DIR"] = str(Path(lib).parent)
-    return _conformance_env(env)
+    _stage_module_bundle(root, platform_slug, lib)
+    _stage_wrapper_native(lib, platform_slug, root)
+    return _conformance_env(_clean_env())
 
 
 def _test_rust(root, platform_slug, config, version, strict=False):
@@ -1302,7 +1365,7 @@ def _test_rust(root, platform_slug, config, version, strict=False):
     if not (wrapper / "Cargo.toml").is_file():
         _skip("no Cargo.toml at %s (the Rust binding)" % wrapper, strict)
         return
-    # Runtime-dlopen binding: the core binary is located through KYLINLOGGER_LIB.
+    # Runtime-dlopen binding: the core binary is resolved from the wrapper package.
     # `--locked` requires the committed Cargo.lock (3rdModule §0/§4 — the lock file
     # is committed, never gitignored, so CI can run `cargo ... --locked`).
     _run([_cargo(), "run", "--quiet", "--locked", "--example", "smoke",
@@ -1378,9 +1441,13 @@ def _test_cpp(root, platform_slug, config, version, strict=False):
         _skip("cmake or a C++ compiler is not installed (cpp links the C ABI)", strict)
         return
     env = _smoke_env(root, platform_slug, config)
+    core = _find_core_lib(root / "cargo", platform_slug, config)
+    if core is None:
+        fail(mc.missing_module_message("kylinlogger", mc.bundle_dir(root, platform_slug)))
     build_dir = root / "cpp"
+    # A CMake cache variable is a build-time input, not a runtime module locator.
     _run(["cmake", "-S", str(WRAPPERS_DIR / "cpp"), "-B", str(build_dir),
-          "-DKYLINLOGGER_LIB_DIR=" + str(Path(env["KYLINLOGGER_LIB"]).parent)], env=env)
+          "-DKYLINLOGGER_LIB_DIR=" + str(core.parent)], env=env)
     _run(["cmake", "--build", str(build_dir), "--config", "Release"], env=env)
     exe = build_dir / ("smoke.exe" if os.name == "nt" else "smoke")
     if not exe.is_file():
@@ -1398,15 +1465,28 @@ def _test_go(root, platform_slug, config, version, strict=False):
         _skip("cgo needs a C compiler (gcc/clang/cc/cl not found)", strict)
         return
     env = dict(_smoke_env(root, platform_slug, config), GOCACHE=str(_tool_cache("go-build")))
-    lib_dir = str(Path(env["KYLINLOGGER_LIB"]).parent)
+    core = _find_core_lib(root / "cargo", platform_slug, config)
+    if core is None:
+        fail(mc.missing_module_message("kylinlogger", mc.bundle_dir(root, platform_slug)))
     env["CGO_CFLAGS"] = "-I" + str(INCLUDE_DIR)
-    # cgo needs the path at BOTH stages: `-L`/`-l` to LINK, and the loader path to
-    # RUN — the cgo-linked binary links the core dynamically and, unlike a dlopen
-    # wrapper, cannot be pointed at it by KYLINLOGGER_LIB.
-    env["CGO_LDFLAGS"] = "-L" + lib_dir + " -lkylinlogger"
-    for var in ("PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
-        env[var] = lib_dir + os.pathsep + env.get(var, "")
-    _run(["go", "run", "./cmd/smoke"], cwd=WRAPPERS_DIR / "go", env=env)
+    # A stable temp bundle (system temp only) keeps the executable-relative loader
+    # layout; `go run` would leave the binary in a runner temp dir with no sibling lib.
+    bundle_root = Path(tempfile.gettempdir()) / "kylinlogger" / "go-smoke" / platform_slug / config
+    rmtree(bundle_root)
+    _stage_module_bundle(bundle_root, platform_slug, core)
+    bundle = mc.bundle_dir(bundle_root, platform_slug)
+    rpath = ""
+    if platform_slug.startswith("linux-"):
+        # exe lives at bundle_root; core lives in bundle_root/lib.
+        rpath = " -Wl,-rpath,$ORIGIN/lib"
+    elif platform_slug.startswith("darwin-"):
+        rpath = " -Wl,-rpath,@executable_path/lib"
+    env["CGO_LDFLAGS"] = "-L" + str(core.parent) + " -lkylinlogger" + rpath
+    # Windows has no rpath: put the DLL beside the exe (app-local search).
+    exe_dir = bundle if os.name == "nt" else bundle_root
+    exe = exe_dir / ("smoke.exe" if os.name == "nt" else "smoke")
+    _run(["go", "build", "-o", str(exe), "./cmd/smoke"], cwd=WRAPPERS_DIR / "go", env=env)
+    _run([str(exe)], env=env)
 
 
 def _test_swift(root, platform_slug, config, version, strict=False):
@@ -1494,7 +1574,7 @@ def run_step(lang, phase, root, platform_slug, config, version="", strict=False)
         return
     if phase == "build":
         if lang == "rust":
-            _build_core_package(root, platform_slug, config, version)
+            _build_core_package(root, platform_slug, config, version, strict)
         else:
             _build_binding(lang, root, platform_slug, config, version, strict)
         return
@@ -1591,18 +1671,10 @@ def cmd_build(args):
     log("build %s %s %s (%s)" % (PRODUCT, version, platform_slug, args.config))
     for lang in langs:
         run_step(lang, "build", root, platform_slug, args.config, version, args.strict)
-    # After build, print the local direct-connect hints (ScriptContract §2.1 /
-    # Consumption §3). KYLINLOGGER_LIB is the LIBRARY FILE — that is exactly what
-    # every wrapper probes with `is_file()`; KYLINLOGGER_DIR is the directory form.
-    if (root / "lib").is_dir():
-        # Prefer the DYNAMIC library — that is what every wrapper loads (the static /
-        # import siblings `.a` / `.lib` sort ahead of it on some platforms).
-        dynamic = set(_core_lib_names(platform_slug))
-        for item in sorted((root / "lib").iterdir()):
-            if item.is_file() and item.name in dynamic:
-                log("%s=%s" % (ENVVAR, item))
-                break
-    log("KYLINLOGGER_DIR=%s" % root)
+    # After build, print the app-owned bundle location (ScriptContract §2.1).
+    # Wrapper resolution is package/bundle-relative; no module-location variable
+    # is exported or suggested to consumers.
+    log("module bundle: %s" % mc.bundle_dir(root, platform_slug))
     return 0
 
 

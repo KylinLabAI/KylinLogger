@@ -5,7 +5,8 @@
 // The core binary is loaded at runtime (never embedded).
 
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import koffi from 'koffi';
 
@@ -18,15 +19,12 @@ function libNames() {
 }
 
 function candidatePaths() {
+  const pkg = dirname(dirname(fileURLToPath(import.meta.url)));
+  const prefix = dirname(pkg);
   const out = [];
-  if (process.env.KYLINLOGGER_LIB) out.push(process.env.KYLINLOGGER_LIB);
-  const names = libNames();
-  const dir = process.env.KYLINLOGGER_DIR;
-  if (dir) for (const n of names) out.push(join(dir, 'lib', n), join(dir, n));
-  // No in-tree fallback path: the repo has a single artifact root
-  // (`build/<platform>/<config>/lib`) whose name depends on the host, so the
-  // library is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR — both exported by
-  // `scripts/build.py build` and `scripts/build.py test`.
+  for (const n of libNames()) {
+    out.push(join(pkg, 'native', n), join(prefix, 'lib', n), join(prefix, 'bin', n));
+  }
   return out;
 }
 
@@ -36,16 +34,9 @@ function loadCore() {
     tried.push(p);
     if (existsSync(p)) return koffi.load(p);
   }
-  for (const n of libNames()) {
-    try {
-      return koffi.load(n);
-    } catch {
-      tried.push(n);
-    }
-  }
   throw new KylinLoggerError(
-    `KylinLogger core library not found. Set KYLINLOGGER_LIB / KYLINLOGGER_DIR ` +
-      `or build it with: python scripts/build.py build --lang rust --strict. Tried: ${tried}`,
+    `kylinlogger_unavailable: core library not found under the package bundle. ` +
+      `Materialize it with 'python scripts/build.py build --lang rust --strict'. Tried: ${tried}`,
   );
 }
 

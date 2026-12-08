@@ -6,18 +6,16 @@ error-code → exception mapping. It contains **no business logic** — the sing
 implementation lives in the Rust core (``core/``) and is reached through
 ``include/kylinlogger.h``.
 
-The core binary is loaded at runtime (never embedded): the lookup order is
-``$KYLINLOGGER_LIB`` (the library FILE) → ``$KYLINLOGGER_DIR/lib/<name>`` → the
-system loader path. Both variables are exported by ``scripts/build.py`` (``build``
-and ``test``); the repo has a single artifact root ``build/``, so there is no
-in-tree path to hard-code here.
+The core binary is loaded at runtime (never embedded) from the package-owned
+native bundle: ``<package>/native/<name>`` first, then the installed prefix's
+``lib/`` (Unix) or ``bin/`` (Windows). No environment variable selects a module;
+a missing core fails closed with the expected bundle path.
 """
 
 from __future__ import annotations
 
 import ctypes
 import json
-import os
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -43,17 +41,15 @@ def _lib_filenames() -> list[str]:
 
 
 def _candidate_paths() -> Iterator[Path]:
-    lib = os.environ.get("KYLINLOGGER_LIB")
-    if lib:
-        yield Path(lib)
-    names = _lib_filenames()
-    roots: list[Path] = []
-    env_dir = os.environ.get("KYLINLOGGER_DIR")
-    if env_dir:
-        roots.append(Path(env_dir) / "lib")
-        roots.append(Path(env_dir))
+    package = Path(__file__).resolve().parent
+    prefix = package.parent
+    roots = [
+        package / "native",
+        prefix / "lib",
+        prefix / "bin",
+    ]
     for root in roots:
-        for name in names:
+        for name in _lib_filenames():
             yield root / name
 
 
@@ -63,16 +59,10 @@ def _load_core() -> ctypes.CDLL:
         tried.append(str(path))
         if path.is_file():
             return ctypes.CDLL(str(path))
-    # Last resort: let the OS loader search the standard paths.
-    for name in _lib_filenames():
-        try:
-            return ctypes.CDLL(name)
-        except OSError:
-            tried.append(name)
     raise KylinLoggerError(
-        "KylinLogger core library not found. Set KYLINLOGGER_LIB or "
-        "KYLINLOGGER_DIR, or build it with: python scripts/build.py build --lang rust --strict. "
-        f"Tried: {tried}"
+        "kylinlogger_unavailable: core library not found under the package bundle "
+        f"{Path(__file__).resolve().parent / 'native'}. Materialize it with "
+        "'python scripts/build.py build --lang rust --strict'. Tried: " + ", ".join(tried)
     )
 
 

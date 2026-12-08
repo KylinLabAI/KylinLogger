@@ -58,22 +58,14 @@ List<String> _libNames() {
 }
 
 ffi.DynamicLibrary _loadCore() {
-  final env = Platform.environment;
   final names = _libNames();
   final candidates = <String>[];
-  final explicit = env['KYLINLOGGER_LIB'];
-  if (explicit != null && explicit.isNotEmpty) candidates.add(explicit);
-  final dir = env['KYLINLOGGER_DIR'];
-  if (dir != null && dir.isNotEmpty) {
-    for (final n in names) {
-      candidates.add('$dir/lib/$n');
-      candidates.add('$dir/$n');
-    }
+  // Bundle-relative resolution only: the package owns the native module.
+  for (final n in names) {
+    candidates.add(Platform.script.resolve('../native/$n').toFilePath());
+    candidates.add(Platform.script.resolve('../../../lib/$n').toFilePath());
+    candidates.add(Platform.script.resolve('../../../bin/$n').toFilePath());
   }
-  // The repo has a single artifact root (`build/<platform>/<config>/lib`), whose
-  // name depends on the host — so no in-tree path is hard-coded here: the library
-  // file is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR, both exported by
-  // `scripts/build.py build` and `scripts/build.py test`.
   for (final c in candidates) {
     try {
       return ffi.DynamicLibrary.open(c);
@@ -81,16 +73,9 @@ ffi.DynamicLibrary _loadCore() {
       // try next candidate
     }
   }
-  for (final n in names) {
-    try {
-      return ffi.DynamicLibrary.open(n);
-    } catch (_) {
-      // try OS loader path
-    }
-  }
   throw KylinLoggerError(
-      'KylinLogger core library not found. Set KYLINLOGGER_LIB / KYLINLOGGER_DIR '
-      'or build it with: python scripts/build.py build --lang rust --strict. '
+      'kylinlogger_unavailable: core library not found under the package bundle. '
+      'Materialize it with python scripts/build.py build --lang rust --strict. '
       'Tried: $candidates');
 }
 

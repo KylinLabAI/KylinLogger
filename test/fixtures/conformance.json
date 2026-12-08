@@ -185,7 +185,7 @@
         "component": "app",
         "message": "masking engine unavailable",
         "fields": { "token": "raw-secret-xyz" },
-        "env": { "KYLINMASK_DIR": "" },
+        "bundle": { "mask_module": "absent" },
         "assert": "record written as '***' or dropped; never raw (fail-closed)"
       }
     ],

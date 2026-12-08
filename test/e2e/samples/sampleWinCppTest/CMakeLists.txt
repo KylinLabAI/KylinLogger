@@ -1,14 +1,15 @@
 cmake_minimum_required(VERSION 3.15)
 project(kylinlogger_e2e_cpp CXX)
 
-# The harness exports KYLINLOGGER_DIR / KYLINLOGGER_LIB after resolving the core
-# artifact (build/dist, vendor/ or --artifact-dir); nothing is hard-coded here.
+# The harness selects the binary under test with KYLINLOGGER_BUNDLE; the build
+# helper passes it as a CMake cache variable (a link-time input, not a runtime
+# module-location variable).
 if(NOT DEFINED KYLINLOGGER_LIB_DIR OR KYLINLOGGER_LIB_DIR STREQUAL "")
-    set(KYLINLOGGER_LIB_DIR "$ENV{KYLINLOGGER_DIR}")
+    set(KYLINLOGGER_LIB_DIR "$ENV{KYLINLOGGER_BUNDLE}")
 endif()
 if(NOT KYLINLOGGER_LIB_DIR)
     message(FATAL_ERROR
-        "KYLINLOGGER_DIR is not set — the E2E runner supplies the resolved core artifact.")
+        "KYLINLOGGER_BUNDLE is not set — the E2E runner supplies the resolved sample bundle.")
 endif()
 
 add_executable(kylinlogger_e2e sample.cpp)

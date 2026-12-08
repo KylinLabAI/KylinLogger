@@ -1,6 +1,5 @@
 package ai.kylinlab.kylinlogger;
 
-import java.io.File;
 import java.util.Map;
 
 /**
@@ -12,11 +11,10 @@ import java.util.Map;
  * exception mapping — no business logic. The Kotlin facade and the samples
  * therefore compile unchanged against either backend.
  *
- * <p>Binary lookup: {@code KYLINLOGGER_JNI_LIB} (file) →
- * {@code KYLINLOGGER_DIR/libkylinlogger_jni.so} → OS loader. The core
- * {@code libkylinlogger.so} is a DT_NEEDED dependency of the JNI bridge and is
- * resolved by the platform loader, so {@code LD_LIBRARY_PATH} must contain the
- * directory that holds both libraries.
+ * <p>Binary lookup uses the Android package-provided native path through
+ * {@code System.loadLibrary("kylinlogger_jni")}. The core
+ * {@code libkylinlogger.so} is a DT_NEEDED dependency resolved by the platform
+ * loader from the same APK; no environment variable is a module locator.
  */
 public final class KylinLogger implements AutoCloseable {
 
@@ -39,19 +37,6 @@ public final class KylinLogger implements AutoCloseable {
     }
 
     private static void loadNative() {
-        String explicit = System.getenv("KYLINLOGGER_JNI_LIB");
-        if (explicit != null && !explicit.isBlank()) {
-            System.load(new File(explicit).getAbsolutePath());
-            return;
-        }
-        String dir = System.getenv("KYLINLOGGER_DIR");
-        if (dir != null && !dir.isBlank()) {
-            File candidate = new File(dir, "libkylinlogger_jni.so");
-            if (candidate.isFile()) {
-                System.load(candidate.getAbsolutePath());
-                return;
-            }
-        }
         System.loadLibrary("kylinlogger_jni");
     }
 

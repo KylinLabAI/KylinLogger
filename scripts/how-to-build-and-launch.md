@@ -29,9 +29,9 @@ python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>   # 
 python scripts/build.py deps --strict --kylinartifacts-dir <checkout>         # offline CI: this host's lock row must exist
 ```
 
-`deps` is ALWAYS `kyart install --frozen`: the committed `kylinartifacts.lock` is the source of truth (a locked version is restored, never auto-latest) and each entry is verified against `platforms[<os-arch>].sha256`; a platform the lock does not cover yet is appended and verified by that OS. The package is installed into the gitignored `vendor/kylinmask/`; there is no separate `pull-<sdk>.py` helper. The core loader reads `KYLINMASK_DIR` (package root, default `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native lib path) and `KYLINMASK_PROFILE` (alternate `logger-v1.json`).
+`deps` is ALWAYS `kyart install --frozen`: the committed `kylinartifacts.lock` is the source of truth (a locked version is restored, never auto-latest) and each entry is verified against `platforms[<os-arch>].sha256`; a platform the lock does not cover yet is appended and verified by that OS. The package is installed into the gitignored `vendor/kylinmask/`; there is no separate `pull-<sdk>.py` helper. `scripts/build.py` stages the native module and `logger-v1.json` into the app-owned bundle declared in `configs/module-contract.json`; the core resolves them relative to its own loaded library path.
 
-If the package is absent the build still succeeds, but redaction stays **FAIL-CLOSED** (all denylisted values become `***`) — the build log prints a loud warning, which is why CI runs `deps` before its first `test`/`build`.
+If the package is absent a normal build warns and redaction stays **FAIL-CLOSED** (all denylisted values become `***`); `build --strict` treats the missing declared module as a hard error, which is why CI runs `deps` before its first `test`/`build`.
 
 ---
 
@@ -41,11 +41,10 @@ If the package is absent the build still succeeds, but redaction stays **FAIL-CL
 python scripts/build.py build --lang rust --version v0.1.0 --strict
 ```
 
-This runs `cargo build` for the `cdylib` + `staticlib` + header package and prints the two consumption variables at the end:
+This runs `cargo build` for the `cdylib` + `staticlib` + header package and prints the app-owned module bundle at the end:
 
 ```
-KYLINLOGGER_LIB=build/<platform>/release/lib/libkylinlogger.<ext>
-KYLINLOGGER_DIR=build/<platform>/release
+module bundle: build/<platform>/release/<lib|bin>
 ```
 
 The native extension varies per platform — see **Platform notes**.
@@ -77,17 +76,14 @@ What each `test` proves:
 
 The conformance contract is `test/fixtures/conformance.json` (`logger-v1` profile, 9-field envelope, denylist, rotation and queue limits); the build script injects it as `KYLIN_CONF_*` for every smoke.
 
-Direct wrapper smokes (diagnostic only — `test` wraps these). Export the `KYLINLOGGER_DIR` printed by `build` first; there is no in-tree fallback:
+Direct wrapper smokes (diagnostic only — `test` wraps these) resolve the staged core from the wrapper package bundle; no module-location variable is required:
 
 ```bash
-KYLINLOGGER_DIR=build/<platform>/release python wrappers/python/smoke.py
+python wrappers/python/smoke.py
 
-KYLINLOGGER_DIR=build/<platform>/release \
-  CARGO_TARGET_DIR=build/<platform>/release/obj/cargo \
+CARGO_TARGET_DIR=build/<platform>/release/obj/cargo \
   cargo run --example smoke --manifest-path wrappers/rust/Cargo.toml
 ```
-
-The variable-assignment syntax above is POSIX-style; the PowerShell equivalent is in **Platform notes**.
 
 Consuming the SDK from application code (bootstrap only; existing log calls stay unchanged):
 
@@ -119,8 +115,8 @@ python scripts/build.py clean:artifact                        # graded cleanup
 
 ## Platform notes
 
-- **Native library name**: `libkylinlogger.dylib` (macOS), `libkylinlogger.so` (Linux), `kylinlogger.dll` (Windows); use the file name printed in `KYLINLOGGER_LIB`.
-- **Environment assignment**: POSIX shells use `VAR=value command`; Windows PowerShell sets `$env:KYLINLOGGER_DIR = "<build root>"` and `$env:CARGO_TARGET_DIR = "<build root>/obj/cargo"` first, then runs the command.
+- **Native library name**: `libkylinlogger.dylib` (macOS), `libkylinlogger.so` (Linux), `kylinlogger.dll` (Windows); the exact file name is recorded in `configs/module-contract.json`.
+- **Environment assignment**: no module-location variable is used. `CARGO_TARGET_DIR` remains a build-input variable (POSIX `VAR=value command`; PowerShell `$env:CARGO_TARGET_DIR = "<build root>/obj/cargo"`).
 - **Default log roots**: Windows `%LOCALAPPDATA%\kylinlogger\logs\<service>`; macOS `<home>/Library/Logs/kylinlogger/<service>`; Linux `<home>/.kylinlogger/logs/<service>`. File names are `<service>-YYYY-MM-DD.log` (daily rotation, 10 MiB size cap, keep 20 — per the conformance fixture).
 - **Toolchain gates** are checked on `PATH`; a wrapper whose toolchain is missing is skipped locally and is fatal under `--strict`.
 

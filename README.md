@@ -30,10 +30,9 @@ One-way dependency: `app → KylinLogger → KylinMask`.
 
 The core binary + thin wrappers are consumed as **build artifacts from
 KylinArtifacts** (or the local `build/dist/` staging). Each wrapper loads the core
-at runtime in the order `KYLINLOGGER_LIB` (the library file) → `KYLINLOGGER_DIR[/lib]`
-→ the OS loader — there is deliberately **no** in-tree fallback, because the single
-artifact root is `build/` and its path is host-dependent. `scripts/build.py` prints
-that pair after `build` and exports both for every `test` smoke.
+from its package-owned bundle (`<package>/native/`, then the installed prefix's
+`lib/`/`bin/`); no environment variable locates a module. `scripts/build.py` stages
+the declared modules into the app-owned build bundle before tests and packaging.
 
 ```bash
 # Local: build the core, then exercise a thin wrapper through the single entry point
@@ -108,10 +107,11 @@ KylinMask dependency (consumed as a published binary, never source):
 populate it with `python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>`
 (`kylinmask@v0.1.0-rc4` is declared in `kylinartifacts.json` and pinned by
 `kylinartifacts.lock`; `deps` is `kyart install --frozen`, which installs the locked
-package into the gitignored `vendor/kylinmask/` cache). The loader reads `KYLINMASK_DIR`
-(binary package root; defaults to `vendor/kylinmask/`), `KYLINMASK_LIB` (explicit native
-lib path), `KYLINMASK_PROFILE` (alternate `logger-v1.json`). When the package is absent,
-redaction stays FAIL-CLOSED (`***`).
+package into the gitignored `vendor/kylinmask/` cache). `scripts/build.py` stages the
+native module and `logger-v1.json` into the app-owned bundle recorded in
+[`configs/module-contract.json`](configs/module-contract.json); the core loads them
+relative to the installed executable. When the package is absent, redaction stays
+FAIL-CLOSED (`***`).
 
 That is a **direct** declaration — `kylinartifacts.json` lists only what this repo uses
 directly. The published packages declare it for themselves as well: that declaration drives
@@ -149,14 +149,14 @@ Local builds and CI run **the same command**: the platform defaults to host-nati
 `build`/`package` steps, and both pass the same exact `--version` — so a local artifact is byte-shaped exactly like the
 released one (Engine §4.1).
 
-Direct wrapper smokes — export the `KYLINLOGGER_DIR` that `build` printed first
-(there is no in-tree fallback; `<root>` = `build/<os>-<arch>/<config>`). These are
-diagnostic references only; routine gates run through `scripts/build.py test`
-(which wraps these smokes internally — internals in [`scripts/README.md`](scripts/README.md)):
+Direct wrapper smokes resolve the staged core from the wrapper package bundle;
+no module-location variable is required. These are diagnostic references only;
+routine gates run through `scripts/build.py test` (internals in
+[`scripts/README.md`](scripts/README.md)):
 
 ```bash
-KYLINLOGGER_DIR=<root> python wrappers/python/smoke.py
-KYLINLOGGER_DIR=<root> CARGO_TARGET_DIR=build/<os>-<arch>/<config>/obj/cargo \
+python wrappers/python/smoke.py
+CARGO_TARGET_DIR=build/<os>-<arch>/<config>/obj/cargo \
   cargo run --example smoke --manifest-path wrappers/rust/Cargo.toml
 ```
 

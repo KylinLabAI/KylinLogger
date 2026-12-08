@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0.0",
+  "source_of_truth": "dependency-library-module-management.md §2 and §5",
+  "modules": [
+    {
+      "module_id": "kylinlogger",
+      "origin": "built-in-repo, consumed by every language wrapper as a binary module",
+      "version_pin": "core/Cargo.toml v0.1.0 (gated by VERSION and wrapper manifests)",
+      "platform_slices": [
+        "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64",
+        "windows-x64", "windows-arm64", "android-arm64", "android-x64",
+        "ios-arm64", "wasm32"
+      ],
+      "language_binding": "C ABI (include/kylinlogger.h) + per-language glue in wrappers/",
+      "native_file_names": {
+        "darwin": "libkylinlogger.dylib",
+        "linux": "libkylinlogger.so",
+        "android": "libkylinlogger.so",
+        "windows": "kylinlogger.dll",
+        "ios": "libkylinlogger.a",
+        "wasm32": "kylinlogger.wasm"
+      },
+      "dev_materialization_path": "build/<platform>/<config>/obj/cargo/<triple>/<release|debug>/<native-file>",
+      "build_stage_path": {
+        "unix": "build/<platform>/<config>/lib/<native-file>",
+        "windows": "build/<platform>/<config>/bin/<native-file>",
+        "wrapper": "wrappers/<language>/native/<native-file>"
+      },
+      "install_path": {
+        "unix": "<prefix>/lib/<native-file>",
+        "windows": "<prefix>/bin/<native-file>"
+      },
+      "runtime_resolver": "absolute path derived from the loaded core library or wrapper package bundle; macOS @rpath/@loader_path, Linux DT_RUNPATH $ORIGIN, Windows app-local DLL directory (bin/), Android package-provided native path",
+      "integrity_proof": "core/Cargo.lock (--locked builds) plus sha256 of the staged native file recorded by scripts/module_contract.py"
+    },
+    {
+      "module_id": "kylinmask",
+      "origin": "published binary package from KylinArtifacts, consumed by the Rust core",
+      "version_pin": "kylinartifacts.json kylinmask@v0.1.0-rc4, locked in kylinartifacts.lock",
+      "platform_slices": [
+        "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64",
+        "windows-x64", "windows-arm64", "android-arm64", "android-x64",
+        "ios-arm64"
+      ],
+      "language_binding": "dlopen of the published C ABI (create/mask/free/destroy)",
+      "native_file_names": {
+        "darwin": "libkylinmask.dylib",
+        "linux": "libkylinmask.so",
+        "android": "libkylinmask.so",
+        "windows": "kylinmask.dll",
+        "ios": "libkylinmask.dylib"
+      },
+      "dev_materialization_path": "vendor/kylinmask/lib/<platform>/<native-file> (kyart install --frozen)",
+      "build_stage_path": {
+        "unix": "build/<platform>/<config>/lib/<native-file>",
+        "windows": "build/<platform>/<config>/bin/<native-file>",
+        "profile": "build/<platform>/<config>/share/kylinmask/logger-v1.json"
+      },
+      "install_path": {
+        "unix": "<prefix>/lib/<native-file> and <prefix>/share/kylinmask/logger-v1.json",
+        "windows": "<prefix>/bin/<native-file> and <prefix>/share/kylinmask/logger-v1.json"
+      },
+      "runtime_resolver": "dlopen of the absolute path derived from the loaded core library's own directory (dladdr / GetModuleFileNameW): lib/<native-file> on Unix, bin/<native-file> on Windows, share/kylinmask/logger-v1.json for the profile; macOS @loader_path, Linux DT_RUNPATH $ORIGIN, Windows LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, Android package-provided native path",
+      "integrity_proof": "kylinartifacts.lock kylinmask@v0.1.0-rc4 sha256 row (per-platform row appended and verified by the OS runner in deps)"
+    }
+  ]
+}

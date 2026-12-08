@@ -134,14 +134,6 @@ jobs:
           path: build/.cache
           key: build-cache-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/package-lock.json', '**/go.sum', '**/wrappers/dart/pubspec.lock') }}
           restore-keys: build-cache-${{ runner.os }}-
-      - name: Build the core slice for this row (script-owned)
-        # Host-native target, so no --allow-cross; `--lang rust` is the core
-        # slice every desktop sample loads through the C ABI.
-        shell: bash
-        run: |
-          set -euo pipefail
-          PY="$(command -v python3 || command -v python)"
-          "$PY" "$SCRIPT" build --lang rust --platform "${{ matrix.build_slug }}" --strict
       - name: Checkout KylinArtifacts tooling (kyart CLI)
         # Outside build/ so it never pollutes the deliverable staging root.
         # KylinArtifacts is a PRIVATE repo, so the default GITHUB_TOKEN (scoped
@@ -156,11 +148,9 @@ jobs:
           path: .ci/KylinArtifacts
       - name: Provision KylinMask (frozen deps; XL-RED-01/02 need the package)
         # The frozen `deps` entry point (`kyart install --frozen`) materializes the
-        # LOCKED package into vendor/kylinmask before the harness runs, and the
-        # absolute KYLINMASK_DIR makes it independent of the harness's cwd. Note that
-        # the current package ships no configs/profiles/logger-v1.json, so the masked
-        # cases may still SKIP with a reason — that is a packaging defect (baseline
-        # "What a hosted pipeline cannot cover"), never a silent PASS.
+        # LOCKED package into vendor/kylinmask BEFORE `build` stages it into the
+        # app-owned bundle. No module-location variable is exported; the core
+        # resolves the mask/profile relative to its own loaded path.
         shell: bash
         run: |
           set -euo pipefail
@@ -169,7 +159,6 @@ jobs:
             echo "::error::KylinArtifacts tooling unavailable - the frozen SDK closure cannot be restored"
             exit 1
           fi
-          echo "KYLINMASK_DIR=${GITHUB_WORKSPACE}/vendor/kylinmask" >> "$GITHUB_ENV"
           "$PYBIN" scripts/build.py deps --kylinartifacts-dir "$tooling"
         env:
           # `python` exists on every runner image after setup-python; `python3`
@@ -177,6 +166,15 @@ jobs:
           PYBIN: python
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      - name: Build the core slice for this row (script-owned)
+        # Host-native target, so no --allow-cross; `--lang rust` is the core
+        # slice every desktop sample loads through the C ABI. Running after
+        # `deps` makes the staged bundle carry the locked KylinMask slice.
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" build --lang rust --platform "${{ matrix.build_slug }}" --strict
       - name: Run the E2E core suite (single harness entry point)
         shell: bash
         run: test/e2e/run-core.sh --report "${RUNNER_TEMP}/e2e-report-${{ matrix.platform }}.json"
@@ -245,6 +243,25 @@ jobs:
           path: build/.cache
           key: build-cache-ios-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: build-cache-ios-
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Strict staging now requires the locked KylinMask slice BEFORE build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (frozen deps, before strict staging)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Build device + simulator slices and the XCFramework (script-owned)
         # ios-arm64 is not the macOS host's native target, so --allow-cross is
         # explicit (ScriptContract §3.2). A missing slice or Apple toolchain
@@ -376,6 +393,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Strict staging now requires the locked KylinMask slice BEFORE build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (frozen deps, before strict staging)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Build the published iOS asset (script-owned, ONE invocation)
         shell: bash
         run: |
@@ -439,6 +475,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - name: Checkout KylinArtifacts tooling (kyart CLI)
+        # Strict staging now requires the declared dependency closure BEFORE build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+            "${RUNNER_TEMP}/KylinArtifacts"
+        env:
+          GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+          KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+      - name: Consume KylinMask (frozen deps, before strict staging)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$(command -v python3 || command -v python)"
+          "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
       - name: Build the published ohos-arm64 asset (script-owned, ONE invocation)
         # `runs-on: [self-hosted, ohos]` is the plan §5.1 agent: it exports
         # OHOS_SDK_ROOT (native clang) and has the OHOS NDK / Rust target.

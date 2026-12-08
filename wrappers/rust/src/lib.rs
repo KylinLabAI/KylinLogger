@@ -5,10 +5,9 @@
 //! conversion, handle lifecycle (`Drop`), and error-code → `Result` mapping.
 //! It embeds no core source and re-implements no logic.
 //!
-//! The core binary is loaded at runtime via `libloading`:
-//! `$KYLINLOGGER_LIB` (the library file) → `$KYLINLOGGER_DIR/lib/<name>` → the OS
-//! loader. Both are exported by `scripts/build.py build` / `... test`; the repo
-//! has a single artifact root (`build/`), so no in-tree path is hard-coded.
+//! The core binary is loaded at runtime via `libloading` from the package bundle:
+//! `<crate>/native/<name>` first, then the installed prefix's `lib/` (Unix) or
+//! `bin/` (Windows). No environment variable selects a module.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
@@ -64,24 +63,29 @@ fn lib_names() -> &'static [&'static str] {
 }
 
 fn candidate_paths() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(lib) = std::env::var("KYLINLOGGER_LIB") {
-        if !lib.trim().is_empty() {
-            out.push(PathBuf::from(lib));
-        }
-    }
-    if let Ok(dir) = std::env::var("KYLINLOGGER_DIR") {
-        if !dir.trim().is_empty() {
-            for n in lib_names() {
-                out.push(PathBuf::from(&dir).join("lib").join(n));
-                out.push(PathBuf::from(&dir).join(n));
+    let crate_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let prefix = crate_root.parent().unwrap_or(&crate_root);
+    let mut roots = vec![
+        crate_root.join("native"),
+        prefix.join("lib"),
+        prefix.join("bin"),
+    ];
+    // Mobile/standalone samples install the core beside the executable; the
+    // compile-time crate path does not exist on the target device.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            roots.push(parent.to_path_buf());
+            if let Some(above) = parent.parent() {
+                roots.push(above.to_path_buf());
             }
         }
     }
-    // No in-tree fallback path: the repo has a single artifact root
-    // (`build/<platform>/<config>/lib`) whose name depends on the host, so the
-    // library is located through KYLINLOGGER_LIB / KYLINLOGGER_DIR — both exported
-    // by `scripts/build.py build` and `scripts/build.py test`.
+    let mut out = Vec::new();
+    for root in roots {
+        for n in lib_names() {
+            out.push(root.join(n));
+        }
+    }
     out
 }
 
@@ -119,15 +123,11 @@ impl Core {
                 }
             }
         }
-        for name in lib_names() {
-            tried.push((*name).to_string());
-            if let Ok(lib) = unsafe { Library::new(name) } {
-                return unsafe { Core::from_lib(lib) };
-            }
-        }
         Err(Error {
             code: -4,
-            message: format!("core library not found; tried: {tried:?}"),
+            message: format!(
+                "kylinlogger_unavailable: core library not found under the package bundle; tried: {tried:?}"
+            ),
         })
     }
 
