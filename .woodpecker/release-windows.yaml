@@ -56,7 +56,7 @@ steps:
       # KylinMask runtime dependency — the deps contract (see ci-windows.yaml), with the
       # store checkout passed explicitly: this agent's KYLIN_OPC_DIR is unusable on Windows.
       - python %SCRIPT% deps --kylinartifacts-dir C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts
-      - python C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts\scripts\kyart.py guard --dev --remote-check
+      - python scripts/with_git_env.py python C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts\scripts\kyart.py guard --dev --remote-check
       # Windows native core (cdylib + staticlib + the C header).
       - python %SCRIPT% build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
       # ohos-arm64: the DevEco OHOS SDK is Windows-only, so this slice is built HERE

@@ -27,6 +27,12 @@ injects it into every wrapper smoke via `KYLIN_CONF_*` (`KYLIN_CONF_SERVICE`,
 — so all languages assert the **same** contract (envelope fields, service,
 redaction) without a per-language JSON parser.
 
+`test/unit/test_non_interactive_git_env.py` is the committed hermetic gate for
+the non-interactive dependency-bootstrap contract. `scripts/build.py test`
+executes it unconditionally and fails loud when the case file is missing; the
+`python3 -m unittest discover -s test/unit -v` form above is the local
+suite-level runner.
+
 Testing runs through the single entry point (SSoT `kylin-sdk-architecture.md`):
 
 ```bash

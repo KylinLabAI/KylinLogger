@@ -75,7 +75,7 @@ steps:
       # failure — no silent skip.
       - python %SCRIPT% deps --kylinartifacts-dir C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts
       # Supply-chain guard: reject committed SDK bytes / a committed `-dev` override.
-      - python C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts\scripts\kyart.py guard --dev --remote-check
+      - python scripts/with_git_env.py python C:\Users\kylin\dev\KylinLab.OPC\KylinArtifacts\scripts\kyart.py guard --dev --remote-check
       # smoke + conformance for every language this agent GENUINELY hosts — verified on the
       # host itself, never assumed from the GitHub matrix: rust (cargo), python (Python 3.14)
       # and the JVM binding (JDK 21 — `--lang kotlin` compiles/verifies the Java binding,

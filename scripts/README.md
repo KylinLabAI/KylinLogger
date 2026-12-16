@@ -322,7 +322,8 @@ consumer flow, **not** by cloning the KylinArtifacts git repo or hand-copying a 
 python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>
 ```
 
-`deps` is ALWAYS `kyart install --frozen`: the committed lock is the source of truth (a locked version is restored,
+A ready tree is skipped before any KyArt or Git process starts; when restore is needed it is ALWAYS
+`kyart install --frozen`: the committed lock is the source of truth (a locked version is restored,
 never auto-latest) and every entry is verified against `platforms[<os-arch>].sha256`. `--strict` additionally requires
 the lock to already carry a row for this host's platform (offline CI); without it a missing platform row is appended
 and verified. There is no repo-specific `pull-<sdk>.py` helper — one entry point, the script.
@@ -330,6 +331,24 @@ and verified. There is no repo-specific `pull-<sdk>.py` helper — one entry poi
 `test`/`build` stage that package from `vendor/kylinmask/` into the app-owned bundle. When it is absent the suite
 prints a loud `!! ... redaction stays FAIL-CLOSED` and continues: **never** a raw fallback, never a source checkout —
 which is why CI runs `deps` before its first `test`/`build`.
+
+### Non-interactive bootstrap contract
+
+`build`, `test`, `deps` and bootstrap entries use the same lock-verified
+readiness gate from [`with_git_env.py`](with_git_env.py). A proven tree prints `==> deps already satisfy kylinlogger kylinartifacts.lock; skip kyart install` and starts no KyArt or Git process; a cold or mismatched tree restores with
+`kyart install --frozen` through a process-scoped empty `credential.helper`.
+`--force-install` overrides readiness, `--skip-install` is a hard skip without
+the gate, and their combination fails closed. KyArt output is captured,
+redacted before replay and written as a sanitized failure artifact under
+`$TMPDIR/kylinlogger/bootstrap-logs/` (never inside the repo). CI direct
+Git/KyArt steps run through `scripts/with_git_env.py` and keep the existing
+`GIT_CONFIG_*` token rewrite; no global helper is written.
+
+`KYLIN_ALLOW_GUI_CRED=1` is the documented private-mirror opt-out. It only
+removes static empty helpers; non-GUI config such as `url.*.insteadOf` token
+rewrites is preserved, and no token is ever placed in argv, logs or artifacts.
+The shared rationale is contract-level and lives in the
+[non-interactive dependency bootstrap best practice](../../../../KylinLab.OPC/KylinLab.OPC.Engineering/best_practice/non-interactive-dependency-bootstrap-keychain-popups.md).
 
 ## Cross-language conformance
 

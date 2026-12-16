@@ -26,7 +26,7 @@ mod native {
     #[cfg(not(target_os = "windows"))]
     use std::ffi::{c_int, OsStr};
     #[cfg(not(target_os = "windows"))]
-    use std::ffi::OsStrExt;
+    use std::os::unix::ffi::OsStrExt;
 
     use libloading::{Library, Symbol};
 

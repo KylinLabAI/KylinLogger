@@ -90,7 +90,7 @@ steps:
       - python3 "$SCRIPT" deps --kylinartifacts-dir /Users/kylin/dev/KylinLab.OPC/KylinArtifacts
       # Supply-chain guard: a real copy of an SDK product committed into the tree, or a
       # committed `-dev` override, fails the step.
-      - python3 /Users/kylin/dev/KylinLab.OPC/KylinArtifacts/scripts/kyart.py guard --dev --remote-check
+      - python3 scripts/with_git_env.py python3 /Users/kylin/dev/KylinLab.OPC/KylinArtifacts/scripts/kyart.py guard --dev --remote-check
       # smoke + conformance for every language this agent hosts. `--lang` is EXPLICIT: the
       # script defaults to `all`, and under `--strict` an absent toolchain is FATAL, not a
       # skip — the union of this list covers every binding the repo declares.

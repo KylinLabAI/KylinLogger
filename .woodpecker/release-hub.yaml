@@ -123,7 +123,9 @@ steps:
       # KylinArtifacts tooling (kyart.py) — cloned outside the worktree (the script resolves
       # the CLI from $KYLINARTIFACTS_DIR/scripts/kyart.py and HARD-FAILS when it is absent).
       - rm -rf "$KYLINARTIFACTS_DIR"
-      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
+      # The wrapper preserves the Gitee token rewrite in GIT_CONFIG_* and appends
+      # an empty credential.helper for this child only; no global helper is set.
+      - python3 scripts/with_git_env.py git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
       - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
       # thin caller: the script owns publish + release-type (here `official`, derived from
       # the version suffix); the caller NEVER passes --release-type (Engine §4.4 /

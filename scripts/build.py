@@ -34,10 +34,25 @@ import zipfile
 import zlib
 from pathlib import Path
 
-import module_contract as mc
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import module_contract as mc  # noqa: E402
+from with_git_env import (  # noqa: E402 — TODO-027 scoped non-interactive bootstrap
+    ContractError,
+    KYART_SUBCOMMANDS,
+    LOCK_NAME,
+    MANIFEST_NAME,
+    SLOT_INDEX,
+    _slot_anchor,
+    _slot_present,
+    dependency_action,
+    non_interactive_git_env,
+    redact_process_output,
+)
 
 PRODUCT = "kylinlogger"
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = SCRIPTS_DIR.parent
 BUILD_ROOT = REPO_ROOT / "build"
 CACHE_ROOT = BUILD_ROOT / ".cache"
 # OutputFolder §0 / Engine §2 / ci-workflow-creator SKILL.md: SINGLE delivery-staging
@@ -326,8 +341,25 @@ def copy2(src, dst):
     shutil.copy2(str(src), str(dst))
 
 
+def _is_kyart_call(argv):
+    """True only for artifact-CLI install/pull/guard/publish subprocesses."""
+    tokens = [str(item) for item in argv]
+    first = Path(tokens[0]).name.lower() if tokens else ""
+    is_kyart = (first in ("kyart", "kyart.py") or
+                any(token.endswith("kyart.py") for token in tokens))
+    return is_kyart and any(token in KYART_SUBCOMMANDS for token in tokens)
+
+
+def _kyart_log_path(subcommand):
+    """System-temp failure artifact; never inside the repository tree."""
+    path = (Path(tempfile.gettempdir()) / PRODUCT / "bootstrap-logs"
+            / ("kyart-%s.log" % subcommand))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def run(cmd, cwd=None, check=True, env=None, display=None):
-    """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them.
+    """Execute a command and stream its output (KyArt output is captured + redacted).
 
     `env` is MERGED onto `os.environ` (never replaces it). Every OutputFolder §5
     redirection switch is an environment variable — `CARGO_TARGET_DIR`, `GOOS` /
@@ -339,8 +371,14 @@ def run(cmd, cwd=None, check=True, env=None, display=None):
     `display` replaces the logged argv when the real one carries text that must
     never reach the log (the release note is attached once per asset, so it is
     summarised in BYTES instead); the executed argv is unaffected.
+
+    KyArt calls additionally receive a process-scoped empty Git credential
+    helper, captured output, redacted replay and a system-temp failure artifact.
     """
     argv = list(cmd)
+    kyart_call = _is_kyart_call(argv)
+    if kyart_call:
+        env = non_interactive_git_env(dict(os.environ, **(env or {})))
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
     # won't append the extension without a shell). An unresolvable token is a
     # missing-toolchain condition — report it as such instead of letting
@@ -355,13 +393,36 @@ def run(cmd, cwd=None, check=True, env=None, display=None):
     if env:
         child_env = dict(os.environ)
         child_env.update({str(k): str(v) for k, v in env.items()})
-    log("  $ " + " ".join(argv if display is None else display))
+    shown = [str(part) for part in (display if display is not None else argv)]
+    shown_text = redact_process_output(" ".join(shown)) if kyart_call else " ".join(shown)
+    log("  $ " + shown_text)
     if DRY_RUN:
         return 0
+    if kyart_call:
+        result = subprocess.run(
+            argv, cwd=str(cwd) if cwd else None, env=child_env, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            errors="replace")
+        subcommand = next((part for part in argv if part in KYART_SUBCOMMANDS), "command")
+        safe_output = redact_process_output(result.stdout or "", limit=1000000)
+        failure_log = None
+        if result.returncode != 0:
+            failure_log = _kyart_log_path(subcommand)
+            failure_log.write_text(
+                "%s\nexit=%d\n%s\n" % (shown_text, result.returncode, safe_output),
+                encoding="utf-8")
+        if safe_output:
+            sys.stdout.write(safe_output)
+            sys.stdout.flush()
+        if check and result.returncode != 0:
+            fail("command failed with exit code %d: %s (sanitized diagnostic: %s)"
+                 % (result.returncode, shown_text,
+                    redact_process_output(failure_log or "none", limit=400)))
+        return result.returncode
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
                             env=child_env, check=False)
     if check and result.returncode != 0:
-        fail("command failed with exit code %d: %s" % (result.returncode, " ".join(cmd if display is None else display)))
+        fail("command failed with exit code %d: %s" % (result.returncode, shown_text))
     return result.returncode
 
 
@@ -722,6 +783,7 @@ def _assert_producible(platform_slug):
 # serves the whole matrix (and `--strict` refuses a lock that lacks this host's row).
 KYLINMASK_PRODUCT = "kylinmask"
 KYLINMASK_VENDOR = REPO_ROOT / "vendor" / "kylinmask"
+LOCK_LABEL = PRODUCT + " " + LOCK_NAME
 MODULE_LOCATION_VARS = (
     "KYLINLOGGER_LIB", "KYLINLOGGER_DIR", "KYLINLOGGER_JNI_LIB",
     "KYLINMASK_DIR", "KYLINMASK_LIB", "KYLINMASK_PROFILE",
@@ -1647,8 +1709,68 @@ def asset_name(version, platform_slug, ext, language=None):
     return "-".join(parts) + ext
 
 
+def root_readiness_kwargs():
+    """Repo-root proof inputs, independent of the caller's working directory."""
+    return {
+        "manifest_path": REPO_ROOT / MANIFEST_NAME,
+        "lock_path": REPO_ROOT / LOCK_NAME,
+        "repo_root": REPO_ROOT,
+        "host": host_native(),
+    }
+
+
+def restore_declared_dependencies(force_install=False, skip_install=False, strict=False,
+                                 explicit_dir=None):
+    """Apply the lock-verified ready-skip/restore decision before KyArt or Git.
+
+    A proven-ready tree is skipped before the artifact CLI is resolved, so a
+    repeated build/test/deps/bootstrap never refreshes KyArt tooling (and can
+    never reach a GUI credential helper). `--force-install` overrides readiness,
+    `--skip-install` is a hard no-restore override, and using both fails closed.
+    """
+    try:
+        action, reason = dependency_action(force_install, skip_install,
+                                           **root_readiness_kwargs())
+    except ContractError as exc:
+        fail(str(exc))
+    if action == "skip":
+        if skip_install:
+            log("==> --skip-install: kyart install skipped by explicit override "
+                "(no readiness gate)")
+        else:
+            log("==> deps already satisfy %s; skip kyart install (%s)"
+                % (LOCK_LABEL, reason))
+        return 0
+    if DRY_RUN:
+        log("  [dry-run] would restore %s with kyart install --frozen (%s)"
+            % (LOCK_LABEL, reason))
+        return 0
+    log("==> restoring from %s with kyart install --frozen (%s)" % (LOCK_LABEL, reason))
+    store_dir, cli = kyart_cli(explicit_dir)
+    if cli is None:
+        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
+             "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
+             "package-manager install; it ships inside the checkout.")
+    cmd = [sys.executable, str(cli), "install", "--frozen"]
+    if strict:
+        cmd.append("--strict")
+    return run(cmd, cwd=REPO_ROOT)
+
+
+def run_python_unit_gate():
+    """Wire the committed hermetic script-level unit tests into the single test entry."""
+    test = REPO_ROOT / "test" / "unit" / "test_non_interactive_git_env.py"
+    if not test.is_file():
+        fail("missing committed unit gate: %s" % test)
+    run([sys.executable, str(test)], cwd=str(REPO_ROOT))
+
+
 def cmd_build(args):
     """ScriptContract §2.1: by default build only the host platform; artifacts land in build/<p>/<c>/."""
+    restore_declared_dependencies(
+        getattr(args, "force_install", False),
+        getattr(args, "skip_install", False),
+        getattr(args, "strict", False))
     langs = ordered_langs(select_langs(args.lang, args.strict))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     # ScriptContract §2.4 / §3.3: the version is resolved ONCE per invocation and
@@ -1680,6 +1802,11 @@ def cmd_build(args):
 
 def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
+    run_python_unit_gate()
+    restore_declared_dependencies(
+        getattr(args, "force_install", False),
+        getattr(args, "skip_install", False),
+        getattr(args, "strict", False))
     langs = ordered_langs(select_langs(args.lang, args.strict))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     root = ensure_layout(platform_slug, args.config)
@@ -1721,31 +1848,24 @@ def cmd_clean(args):
 
 
 def cmd_deps(args):
-    """Deps contract: materialise the Kylin SDK closure from the committed lock.
+    """Lock-verified dependency restore; ready trees are skipped before KyArt/Git.
 
-    ALWAYS `kyart install --frozen`: the committed `kylinartifacts.lock` is the
-    source of truth — an unpinned dependency takes the LOCKED version and every
-    entry is verified against its `platforms[<os-arch>].sha256`. A plain install
-    would re-resolve unpinned dependencies to whatever is latest published and
-    REWRITE the lock, which is the supply-chain-drift class this gate exists to
-    stop (auto-latest is forbidden). `--strict` additionally refuses a lock that
-    carries no row for this host's platform (offline / fully reproducible CI).
+    The committed `kylinartifacts.lock` is the source of truth: restore is
+    `kyart install --frozen`, never a re-resolving plain install that would
+    rewrite the lock. A ready tree proves manifest/lock agreement, the host
+    proof, store index sha, real slot bytes and the vendor link locally, so it
+    skips before the artifact CLI (or any tooling clone) is resolved.
     """
-    manifest = REPO_ROOT / "kylinartifacts.json"
-    if not manifest.is_file():
-        fail("deps: %s is absent — this subcommand exists only for a repo that "
-             "declares Kylin SDK dependencies" % manifest)
-    store_dir, cli = kyart_cli(getattr(args, "kylinartifacts_dir", None))
-    if cli is None:
-        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
-             "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
-             "package-manager install; it ships inside the checkout.")
-    cmd = [sys.executable, str(cli), "install", "--frozen"]
-    if args.strict:
-        cmd.append("--strict")
-    log("deps %s (kyart install --frozen, store %s)" % (PRODUCT, store_dir))
-    run(cmd, cwd=REPO_ROOT)
-    return 0
+    force = getattr(args, "force_install", False)
+    skip = getattr(args, "skip_install", False)
+    if force and skip:
+        fail("--force-install and --skip-install are mutually exclusive")
+    if DRY_RUN:
+        log("deps %s (dry-run: lock-verified decision, no KyArt/Git invocation%s)"
+            % (PRODUCT, " --strict" if getattr(args, "strict", False) else ""))
+    return restore_declared_dependencies(
+        force, skip, getattr(args, "strict", False),
+        explicit_dir=getattr(args, "kylinartifacts_dir", None))
 
 
 def package_target_name(item_name, version, platform_slug):
@@ -1981,13 +2101,22 @@ def provision_kyart():
         log("  [dry-run] would provision the KylinArtifacts CLI (git clone)")
         return None
     log("  provisioning KylinArtifacts tooling @%s -> %s" % (KYLINARTIFACTS_VERSION, dest))
+    if re.search(r"://[^/\s:@]+:[^@/\s]+@", KYLINARTIFACTS_REPO):
+        fail("KylinArtifacts repository URL carries embedded credentials; use "
+             "GIT_CONFIG_* injection (URL suppressed)")
     result = subprocess.run(
         ["git", "clone", "--depth", "1", "--branch", KYLINARTIFACTS_VERSION,
          KYLINARTIFACTS_REPO, str(dest)],
-        capture_output=True, text=True, check=False)
+        capture_output=True, text=True, errors="replace", check=False,
+        env=non_interactive_git_env())
     if result.returncode != 0:
-        log("  git clone failed: " + (result.stderr or "").strip())
-        return None
+        detail = redact_process_output(
+            (result.stderr or result.stdout or "").strip(), limit=1000000)
+        log_path = _kyart_log_path("tooling-clone")
+        log_path.write_text("git clone tooling\nexit=%d\n%s\n"
+                            % (result.returncode, detail), encoding="utf-8")
+        fail("git clone failed for KylinArtifacts tooling: %s (sanitized diagnostic: %s)"
+             % (detail or "no diagnostic", log_path))
     return dest if cli.is_file() else None
 
 
@@ -2035,7 +2164,8 @@ def _git(args):
         # whole CI job budget. These commands never touch the remote, so 30s is ample.
         result = subprocess.run(["git"] + list(args), cwd=str(REPO_ROOT),
                                 capture_output=True, encoding="utf-8",
-                                errors="replace", check=False, timeout=30)
+                                errors="replace", check=False, timeout=30,
+                                env=non_interactive_git_env())
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
@@ -2305,6 +2435,15 @@ def add_common(parser):
                         help="print every command, execute nothing (zero side effects)")
 
 
+def add_restore_flags(parser):
+    """Register dependency-restore overrides only on commands that restore."""
+    parser.add_argument("--force-install", action="store_true",
+                        help="restore the locked dependency closure even when the local tree is ready")
+    parser.add_argument("--skip-install", action="store_true",
+                        help="hard-skip dependency restore without running the readiness gate "
+                             "(mutually exclusive with --force-install)")
+
+
 
 DEV_PLAN = {'project_form': 'sdk',
  'prepare': None,
@@ -2541,8 +2680,10 @@ def main():
 
     p_build = subparsers.add_parser("build", help="build core + wrapper (ScriptContract §2.1)")
     add_common(p_build)
+    add_restore_flags(p_build)
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
+    add_restore_flags(p_test)
     p_clean = subparsers.add_parser("clean", help="graded cleanup (ScriptContract §2.3)")
     p_clean.add_argument("level", nargs="?", default="default",
                          help="artifact | obj | cache | all (default: clears build/<p>/<c>, does not clear .cache)")
@@ -2570,6 +2711,7 @@ def main():
                              "(offline / fully reproducible CI)")
     p_deps.add_argument("--kylinartifacts-dir", default=None, metavar="DIR",
                         help="explicit path to the KylinArtifacts checkout (scripts/kyart.py)")
+    add_restore_flags(p_deps)
 
     p_dev = subparsers.add_parser("dev", help="build and launch for local manual testing (ScriptContract §2.6)")
     add_common(p_dev)
@@ -2578,6 +2720,8 @@ def main():
     p_dev.add_argument("--no-services", action="store_true",
                        help="do not start DEV_PLAN services (an already-running service is reused)")
     args = parser.parse_args()
+    if getattr(args, "force_install", False) and getattr(args, "skip_install", False):
+        parser.error("--force-install and --skip-install are mutually exclusive")
     if not args.command:
         parser.print_help()
         return 1
