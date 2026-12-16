@@ -63,7 +63,7 @@ steps:
       # KylinMask runtime dependency — the deps contract (see ci-macos.yaml): `deps` IS
       # `kyart install --frozen` against the committed lock, run BEFORE the first build.
       - python3 "$SCRIPT" deps --kylinartifacts-dir /Users/kylin/dev/KylinLab.OPC/KylinArtifacts
-      - python3 /Users/kylin/dev/KylinLab.OPC/KylinArtifacts/scripts/kyart.py guard --dev --remote-check
+      - python3 scripts/with_git_env.py python3 /Users/kylin/dev/KylinLab.OPC/KylinArtifacts/scripts/kyart.py guard --dev --remote-check
       # darwin-arm64: the native core PLUS every `-any` binding.
       - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust,swift,python,node,cpp,dart,kotlin,go --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict

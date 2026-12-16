@@ -166,6 +166,20 @@ jobs:
           PYBIN: python
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+      - name: Upload sanitized bootstrap diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-bootstrap-logs-e2e-desktop-${{ matrix.platform }}
+          path: ${{ runner.temp }}/kylinlogger/bootstrap-logs/
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Build the core slice for this row (script-owned)
         # Host-native target, so no --allow-cross; `--lang rust` is the core
         # slice every desktop sample loads through the C ABI. Running after
@@ -249,19 +263,37 @@ jobs:
         run: |
           set -euo pipefail
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+          python3 scripts/with_git_env.py git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" \
             "${RUNNER_TEMP}/KylinArtifacts"
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
       - name: Consume KylinMask (frozen deps, before strict staging)
         shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
         run: |
           set -euo pipefail
           PY="$(command -v python3 || command -v python)"
           "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
+      - name: Upload sanitized bootstrap diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-bootstrap-logs-ios-slices
+          path: ${{ runner.temp }}/kylinlogger/bootstrap-logs/
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Build device + simulator slices and the XCFramework (script-owned)
         # ios-arm64 is not the macOS host's native target, so --allow-cross is
         # explicit (ScriptContract §3.2). A missing slice or Apple toolchain
@@ -399,19 +431,37 @@ jobs:
         run: |
           set -euo pipefail
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+          python3 scripts/with_git_env.py git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" \
             "${RUNNER_TEMP}/KylinArtifacts"
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
       - name: Consume KylinMask (frozen deps, before strict staging)
         shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
         run: |
           set -euo pipefail
           PY="$(command -v python3 || command -v python)"
           "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
+      - name: Upload sanitized bootstrap diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-bootstrap-logs-e2e-ios-arm64
+          path: ${{ runner.temp }}/kylinlogger/bootstrap-logs/
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Build the published iOS asset (script-owned, ONE invocation)
         shell: bash
         run: |
@@ -481,19 +531,37 @@ jobs:
         run: |
           set -euo pipefail
           echo "KYLINARTIFACTS_DIR=${RUNNER_TEMP}/KylinArtifacts" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
-            "https://x-access-token:${GH_TOKEN}@github.com/${KYLINARTIFACTS_REPO}.git" \
+          python3 scripts/with_git_env.py git clone --depth 1 --branch "${KYLINARTIFACTS_VERSION}" \
+            "https://github.com/${KYLINARTIFACTS_REPO}.git" \
             "${RUNNER_TEMP}/KylinArtifacts"
         env:
           GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
           KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
           KYLINARTIFACTS_REPO: ${{ vars.KYLINARTIFACTS_REPO || 'KylinLabAI/KylinArtifacts' }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
       - name: Consume KylinMask (frozen deps, before strict staging)
         shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
         run: |
           set -euo pipefail
           PY="$(command -v python3 || command -v python)"
           "$PY" "$SCRIPT" deps --kylinartifacts-dir "$KYLINARTIFACTS_DIR"
+      - name: Upload sanitized bootstrap diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylinlogger-bootstrap-logs-e2e-ohos-arm64
+          path: ${{ runner.temp }}/kylinlogger/bootstrap-logs/
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Build the published ohos-arm64 asset (script-owned, ONE invocation)
         # `runs-on: [self-hosted, ohos]` is the plan §5.1 agent: it exports
         # OHOS_SDK_ROOT (native clang) and has the OHOS NDK / Rust target.
@@ -545,6 +613,9 @@ jobs:
   # ------------------------------------------------------------------
   e2e-web:
     name: E2E browser / js-lite (WASM)
+    # This job consumes only wasm/js-lite sources and the published jslite
+    # asset; it does NOT consume KylinMask, so build/test explicitly skip the
+    # KylinArtifacts restore gate instead of requiring store credentials.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -561,12 +632,12 @@ jobs:
       - name: Build and package the browser asset (script-owned)
         run: |
           set -euo pipefail
-          python3 scripts/build.py build --lang js-lite --strict
+          python3 scripts/build.py build --lang js-lite --strict --skip-install
           python3 scripts/build.py package --strict
       - name: Build the real wasm32 core for the strict E2E gate
-        run: python3 scripts/build.py build --platform wasm32 --lang rust --strict --allow-cross
+        run: python3 scripts/build.py build --platform wasm32 --lang rust --strict --allow-cross --skip-install
       - name: Run the js-lite offline E2E gate (script-owned)
-        run: python3 scripts/build.py test --lang js-lite --strict
+        run: python3 scripts/build.py test --lang js-lite --strict --skip-install
       - name: Run the browser sample against the PUBLISHED asset
         shell: bash
         run: |

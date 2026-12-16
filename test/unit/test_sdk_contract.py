@@ -106,7 +106,9 @@ class ManifestContractTest(unittest.TestCase):
         # The consumer is `scripts/build.py deps`, and it must always be the FROZEN
         # form: the committed lock is the source of truth, so a plain (non-frozen)
         # install — which re-resolves and rewrites the lock — must never appear.
-        source = inspect.getsource(_load_build_module().cmd_deps)
+        build = _load_build_module()
+        source = (inspect.getsource(build.cmd_deps)
+                  + inspect.getsource(build.restore_declared_dependencies))
         self.assertIn('"install", "--frozen"', source)
         self.assertNotIn("scripts/pull-", source)
 

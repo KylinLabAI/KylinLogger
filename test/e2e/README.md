@@ -46,6 +46,24 @@ either the merged dual-target form or two assets; the latter is used here).
    names); environment metadata lives in a **separate** report. Exit codes:
    `0` pass, `1` functional failure, `2` environment/setup failure.
 
+### Dependency bootstrap contract
+
+`build`, `test`, `deps` and bootstrap entries prove the committed
+`kylinartifacts.lock` from local bytes before restoring anything. A ready tree
+prints `==> deps already satisfy kylinlogger kylinartifacts.lock; skip kyart install`, and makes **no KyArt or Git invocation**. A missing, malformed,
+wrong-version, wrong-sha or wrong-slot tree restores with
+`kyart install --frozen` under a process-scoped empty Git credential helper;
+`--force-install` restores even when ready, `--skip-install` is a hard
+no-readiness-gate skip, and the two flags together fail closed. A private mirror
+that genuinely needs a configured helper may set `KYLIN_ALLOW_GUI_CRED=1`, which
+only removes static empty helpers (token rewrites are preserved).
+
+The shared rationale is recorded in the
+[non-interactive dependency bootstrap best practice](../../../../../KylinLab.OPC/KylinLab.OPC.Engineering/best_practice/non-interactive-dependency-bootstrap-keychain-popups.md);
+CI jobs that restore or publish dependencies pin system temp per step and upload sanitized failure artifacts from
+`${{ runner.temp }}/kylinlogger/bootstrap-logs/`; jobs that create no such log (checkout/setup, browser/js-lite) have
+no upload step.
+
 ## Current state and justified omissions
 
 The existing `samples/` tree holds Windows and Android sample apps that still

@@ -13,6 +13,7 @@ no toolchain and no shared state.
 | `test_ios_samples.py` | freezes the three iOS consumer apps' published-asset-only contract, shared-case reuse, harness non-discovery, the strict asset+contract CI cell, the flat shared report shape with digests and the fail-closed collector |
 | `test_ohos_samples.py` | mirrors that contract for the three OHOS apps, including the real `compare_reports` compatibility check and the strict OHOS asset+contract CI cell |
 | `test_parity_aggregation.py` | red-first regression for honest `XL-PAR-01` aggregation: zero measured parity legs never pass, a language without a measured leg is not marked PASS, divergence still FAILs, and `--case` runs do not gain a spurious gate failure |
+| `test_non_interactive_git_env.py` | TODO-027 contract: scoped Git env + redaction, lock-verified ready/fail-closed decisions, force/skip conflict, real build/CI call sites, docs and wrapper wiring |
 
 Runner (one entry for this suite):
 
