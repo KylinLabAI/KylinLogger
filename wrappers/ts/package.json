@@ -1,6 +1,6 @@
 {
   "name": "kylinlogger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "KylinLogger thin Node wrapper (koffi glue over the core C ABI; no business logic).",
   "type": "module",
   "main": "src/index.mjs",

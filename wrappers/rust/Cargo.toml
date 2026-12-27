@@ -1,6 +1,6 @@
 [package]
 name = "kylinlogger"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "KylinLogger thin Rust wrapper (glue over the KylinLogger core C ABI; no business logic, no core source)."
 license = "Apache-2.0"

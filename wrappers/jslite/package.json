@@ -1,6 +1,6 @@
 {
   "name": "@kylinlab/kylinlogger-jslite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "KylinLogger thin browser wrapper (WASM glue over the core C ABI; no business logic, no pure-JS fallback).",
   "type": "module",
   "exports": {

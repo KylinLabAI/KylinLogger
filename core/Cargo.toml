@@ -1,6 +1,6 @@
 [package]
 name = "kylinlogger-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "KylinLogger core — the single implementation (SSoT kylin-sdk-architecture §2). All business logic lives here; every language wrapper is thin glue over the C ABI in include/kylinlogger.h. Redaction is delegated to the KylinMask core (binary, C ABI)."
 license = "Apache-2.0"
