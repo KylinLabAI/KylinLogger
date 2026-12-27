@@ -18,7 +18,8 @@
 #   enforced TWICE: by the scheduling `when.evaluate` gate above (plain expr-lang over the
 #   pipeline variable NAMES) and by the in-script guard at the top of this step.
 # * Rule 0: every build/package step is ONE call to scripts/build.py.
-# * This workflow needs NO secret: it only builds and pushes to the guest Samba share.
+# * Secrets: GH_CI_PUBLIC_TOKEN and GITEE_RELEASE_TOKEN are needed by kyart's deps/manifest
+#   fetch (the latter is passed into WSL2 via WSLENV); delivery itself uses the guest Samba share.
 labels: { platform: windows/amd64 }
 depends_on: [ release-verify ]
 when:
@@ -43,6 +44,8 @@ steps:
       KYLIN_ARTIFACTS_STORE: 'C:\Users\kylin\.cache\kylin\kylinartifacts-store'
       GITHUB_TOKEN:
         from_secret: GH_CI_PUBLIC_TOKEN
+      GITEE_TOKEN:
+        from_secret: GITEE_RELEASE_TOKEN
     commands:
       - set "TAG=%RELEASE_TAG%"
       - if "%TAG%"=="" set "TAG=%CI_COMMIT_TAG%"
@@ -70,6 +73,10 @@ steps:
       # Windows `cargo` step above already populated build/.cache/cargo inside this same
       # checkout, so the Linux build needs no registry downloads (this LAN cannot reach
       # crates.io). `wsl --cd "%CD%"` pins WSL's cwd to the checkout — never hardcode /mnt/…
+      # WSL2 does not inherit Windows env or git credentials, so the WSL kyart install --frozen
+      # cannot reach the private KylinArtifacts manifest when it appends the linux-x64 proof.
+      # WSLENV passes the Gitee token into the WSL leg explicitly.
+      - set "WSLENV=GITEE_TOKEN"
       - wsl --cd "%CD%" bash -lc "python3 %SCRIPT% deps --kylinartifacts-dir /mnt/c/Users/kylin/dev/KylinLab.OPC/KylinArtifacts"
       - wsl --cd "%CD%" bash -lc "python3 %SCRIPT% build --platform linux-x64 --lang rust --version %TAG% --allow-cross --strict"
       - wsl --cd "%CD%" bash -lc "python3 %SCRIPT% package --platform linux-x64 --version %TAG% --allow-cross --strict"
