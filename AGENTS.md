@@ -188,18 +188,21 @@ KylinLogger is a **single Rust core + C ABI + thin glue wrappers**:
 
 Rules:
 
-- Redaction is **always** delegated to KylinMask `logger-v1` — NEVER add a
-  local deny-list or raw fallback anywhere in this repo. The core consumes
-  KylinMask **binary-only over its C ABI**; the native module and its
-  `configs/profiles/logger-v1.json` are staged into the app-owned bundle from
+- Redaction is **always** delegated to KylinMask's engine — NEVER add a
+  local masking implementation or raw fallback anywhere in this repo. The core
+  consumes KylinMask **binary-only over its C ABI**; the native module comes
+  from the KylinMask package and the `logger-v1` deny-list profile is this
+  app's own consumer config (`configs/profiles/logger-v1.json`). Both are
+  staged into the app-owned bundle per
   [`configs/module-contract.json`](configs/module-contract.json) and resolved
   relative to the loaded core library's own path — never through a module-location
   environment variable.
-  Materialize it with the canonical
-  consumer flow — `python scripts/build.py deps --kylinartifacts-dir <store checkout>`
-  (`kyart install --frozen`, pinned by `kylinartifacts.lock`) — **never** by cloning
-  the KylinArtifacts git repo or vendoring source. When the package is absent the
-  sink is **fail-closed** (`***`): never raw, never a source fallback.
+  Materialize the native with the canonical consumer flow —
+  `python scripts/build.py deps --kylinartifacts-dir <store checkout>`
+  (`kyart install --frozen`, pinned by `kylinartifacts.lock`, plus `kyart pull`
+  for cross-build target slots) — **never** by cloning the KylinArtifacts git
+  repo or vendoring source. When the native or profile is absent the sink is
+  **fail-closed** (`***`): never raw, never a source fallback.
 - Every wrapper depends **only** on `include/kylinlogger.h`; changing it is a
   breaking change requiring a major version bump.
 - The single build entry point is `scripts/build.py` (`deps`/`build`/`test`/`clean`/

@@ -50,7 +50,8 @@
         "windows": "kylinmask.dll",
         "ios": "libkylinmask.dylib"
       },
-      "dev_materialization_path": "vendor/kylinmask/lib/<platform>/<native-file> (kyart install --frozen)",
+      "dev_materialization_path": "vendor/kylinmask/lib/<platform>/<native-file> (kyart install --frozen + kyart pull for cross-build targets)",
+      "profile_source": "configs/profiles/logger-v1.json (KylinLogger-owned consumer profile; KylinMask ships only the engine binary)",
       "build_stage_path": {
         "unix": "build/<platform>/<config>/lib/<native-file>",
         "windows": "build/<platform>/<config>/bin/<native-file>",

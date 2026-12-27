@@ -47,15 +47,18 @@ class ModuleContractTests(unittest.TestCase):
             lib = vendor / "lib" / slug / name
             lib.parent.mkdir(parents=True)
             lib.write_bytes(b"staged-native-bytes")
-            profile = vendor / "configs" / "profiles" / "logger-v1.json"
+            profile = temp_root / "configs" / "profiles" / "logger-v1.json"
             profile.parent.mkdir(parents=True)
             profile.write_text('{"profile":"logger-v1"}', encoding="utf-8")
             original = mc.VENDOR_MASK
+            original_profile = mc.PROFILE_PATH
             mc.VENDOR_MASK = vendor
+            mc.PROFILE_PATH = profile
             try:
                 staged = mc.stage_modules(temp_root / "build" / slug / "release", slug, require_mask=True)
             finally:
                 mc.VENDOR_MASK = original
+                mc.PROFILE_PATH = original_profile
             mask = staged["modules"]["kylinmask"]
             self.assertTrue(mask["path"].is_file())
             self.assertEqual(mask["sha256"], mc.sha256_file(lib))
@@ -112,12 +115,15 @@ class ModuleContractTests(unittest.TestCase):
             native.parent.mkdir(parents=True)
             native.write_bytes(b"native-without-profile")
             original = mc.VENDOR_MASK
+            original_profile = mc.PROFILE_PATH
             mc.VENDOR_MASK = vendor
+            mc.PROFILE_PATH = temp_root / "absent" / "logger-v1.json"
             try:
                 with self.assertRaises(SystemExit):
                     build._stage_module_bundle(temp_root / "bundle", slug, None, strict=True)
             finally:
                 mc.VENDOR_MASK = original
+                mc.PROFILE_PATH = original_profile
 
     def test_e2e_manifests_do_not_set_module_locations(self):
         for path in sorted((ROOT / "test" / "e2e" / "samples").glob("*/sample.json")):
@@ -160,6 +166,127 @@ class ModuleContractTests(unittest.TestCase):
             for key in MODULE_VARS:
                 self.assertNotIn('"%s"' % key, text, "%s reads %s" % (path, key))
                 self.assertNotIn("'%s'" % key, text, "%s reads %s" % (path, key))
+
+
+    def test_cross_target_slot_is_pulled_when_host_only_install_misses_it(self):
+        import build
+        with tempfile.TemporaryDirectory(prefix="kylinlogger-slot-test-") as temp:
+            temp_root = Path(temp)
+            (temp_root / "kylinartifacts.json").write_text(
+                json.dumps({"dependencies": [{"product": "kylinmask",
+                                             "version": "v0.1.6",
+                                             "link": "vendor/kylinmask"}]}),
+                encoding="utf-8")
+            (temp_root / "kylinartifacts.lock").write_text(
+                json.dumps({"dependencies": [{"product": "kylinmask",
+                                              "version": "v0.1.6",
+                                              "store_entry": "store/kylinmask/v0.1.6"}]}),
+                encoding="utf-8")
+            store = temp_root / "store"
+            cli = temp_root / "kyart.py"
+            original_root = build.REPO_ROOT
+            original_run = build.run
+            original_store = os.environ.get("KYLIN_ARTIFACTS_STORE")
+            os.environ["KYLIN_ARTIFACTS_STORE"] = str(store)
+            calls = []
+            build.REPO_ROOT = temp_root
+            build.run = lambda cmd, cwd=None: calls.append(cmd) or 0
+            try:
+                build._ensure_target_module_slot(cli, "darwin-arm64")
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][2:], ["pull", "--product", "kylinmask",
+                                                "--version", "v0.1.6",
+                                                "--platform", "darwin-arm64"])
+                native = store / "store/kylinmask/v0.1.6/lib/darwin-arm64/libkylinmask.dylib"
+                native.parent.mkdir(parents=True)
+                native.write_bytes(b"materialized")
+                calls.clear()
+                build._ensure_target_module_slot(cli, "darwin-arm64")
+                self.assertEqual(calls, [])
+                calls.clear()
+                build._ensure_target_module_slot(cli, "ohos-arm64")
+                self.assertEqual(calls, [])
+            finally:
+                build.REPO_ROOT = original_root
+                build.run = original_run
+                if original_store is None:
+                    os.environ.pop("KYLIN_ARTIFACTS_STORE", None)
+                else:
+                    os.environ["KYLIN_ARTIFACTS_STORE"] = original_store
+
+
+    def test_restore_declared_dependencies_respects_skip_and_pulls_cross_slot(self):
+        import build
+        with tempfile.TemporaryDirectory(prefix="kylinlogger-restore-test-") as temp:
+            temp_root = Path(temp)
+            (temp_root / "kylinartifacts.json").write_text(
+                json.dumps({"schema_version": "1.0.0", "dependencies": [
+                    {"product": "kylinmask", "version": "v0.1.6", "link": "vendor/kylinmask"}]}),
+                encoding="utf-8")
+            (temp_root / "kylinartifacts.lock").write_text(json.dumps({
+                "schema_version": "2.0.0", "dependencies": [{
+                    "product": "kylinmask", "version": "v0.1.6", "platform": "auto",
+                    "link": "vendor/kylinmask", "link_mode": "softlink",
+                    "store_entry": "store/kylinmask/v0.1.6", "direct": True,
+                    "platforms": {"darwin-x64": {"sha256": "0" * 64,
+                                                 "slots": ["darwin-x64"]}}}]}), encoding="utf-8")
+            store = temp_root / "store"
+            entry = store / "store/kylinmask/v0.1.6"
+            host_native = entry / "lib/darwin-x64/libkylinmask.dylib"
+            host_native.parent.mkdir(parents=True)
+            host_native.write_bytes(b"host-native")
+            (entry / ".kyart-store.json").write_text(json.dumps({
+                "slots": {"darwin-x64": {"sha256": "0" * 64}}}), encoding="utf-8")
+            vendor = temp_root / "vendor/kylinmask"
+            vendor.parent.mkdir(parents=True, exist_ok=True)
+            vendor.symlink_to(store / "store/kylinmask/v0.1.6")
+            original_root = build.REPO_ROOT
+            original_run = build.run
+            original_cli = build.kyart_cli
+            original_host = build.host_native
+            original_store = os.environ.get("KYLIN_ARTIFACTS_STORE")
+            os.environ["KYLIN_ARTIFACTS_STORE"] = str(store)
+            calls = []
+            cli_calls = []
+            build.REPO_ROOT = temp_root
+            build.host_native = lambda: "darwin-x64"
+            build.run = lambda cmd, cwd=None: calls.append(cmd) or 0
+            build.kyart_cli = lambda explicit_dir=None: (cli_calls.append(explicit_dir) or (store, Path("kyart.py")))
+            try:
+                # Proven-ready tree without a cross target: no KyArt resolution.
+                self.assertEqual(build.restore_declared_dependencies(), 0)
+                self.assertEqual(cli_calls, [])
+                # --skip-install must never resolve KyArt even for a missing cross slot.
+                self.assertEqual(build.restore_declared_dependencies(
+                    skip_install=True, target_platform="darwin-arm64"), 0)
+                self.assertEqual(cli_calls, [])
+                self.assertEqual(calls, [])
+                # Ready tree WITH a missing cross target: pull that slot only.
+                self.assertEqual(build.restore_declared_dependencies(
+                    target_platform="darwin-arm64"), 0)
+                self.assertEqual(len(cli_calls), 1)
+                self.assertEqual(calls[0][2:], ["pull", "--product", "kylinmask",
+                                                "--version", "v0.1.6",
+                                                "--platform", "darwin-arm64"])
+                # Invalid slug must not reach the filesystem or KyArt argv.
+                calls.clear(); cli_calls.clear()
+                self.assertEqual(build.restore_declared_dependencies(
+                    target_platform="darwin-../../foo"), 0)
+                self.assertEqual(cli_calls, [])
+                self.assertEqual(calls, [])
+                calls.clear(); cli_calls.clear()
+                build._ensure_target_module_slot(Path("kyart.py"), "ios-sim-x64")
+                self.assertEqual(cli_calls, [])
+                self.assertEqual(calls, [])
+            finally:
+                build.REPO_ROOT = original_root
+                build.run = original_run
+                build.kyart_cli = original_cli
+                build.host_native = original_host
+                if original_store is None:
+                    os.environ.pop("KYLIN_ARTIFACTS_STORE", None)
+                else:
+                    os.environ["KYLIN_ARTIFACTS_STORE"] = original_store
 
 
 if __name__ == "__main__":

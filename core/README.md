@@ -65,6 +65,6 @@ acceptance here is a compiling, packaged WASM core artifact — nothing more.
 ## One-way dependency
 
 `KylinLogger core → KylinMask core` (binary only, over KylinMask's C ABI; never
-source). The redaction profile is expected from the KylinMask package
-(`configs/profiles/logger-v1.json`) — **not yet published**, so redaction is
-fail-closed until it is.
+source). The `logger-v1` redaction profile is this app's own consumer config
+(`configs/profiles/logger-v1.json`), staged into the bundle beside the KylinMask
+native engine; KylinMask ships only the engine binary.
