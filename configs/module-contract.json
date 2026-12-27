@@ -36,7 +36,7 @@
     {
       "module_id": "kylinmask",
       "origin": "published binary package from KylinArtifacts, consumed by the Rust core",
-      "version_pin": "kylinartifacts.json kylinmask@v0.1.0-rc4, locked in kylinartifacts.lock",
+      "version_pin": "kylinartifacts.json kylinmask@v0.1.6, locked in kylinartifacts.lock",
       "platform_slices": [
         "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64",
         "windows-x64", "windows-arm64", "android-arm64", "android-x64",
@@ -61,7 +61,7 @@
         "windows": "<prefix>/bin/<native-file> and <prefix>/share/kylinmask/logger-v1.json"
       },
       "runtime_resolver": "dlopen of the absolute path derived from the loaded core library's own directory (dladdr / GetModuleFileNameW): lib/<native-file> on Unix, bin/<native-file> on Windows, share/kylinmask/logger-v1.json for the profile; macOS @loader_path, Linux DT_RUNPATH $ORIGIN, Windows LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, Android package-provided native path",
-      "integrity_proof": "kylinartifacts.lock kylinmask@v0.1.0-rc4 sha256 row (per-platform row appended and verified by the OS runner in deps)"
+      "integrity_proof": "kylinartifacts.lock kylinmask@v0.1.6 sha256 row (per-platform row appended and verified by the OS runner in deps)"
     }
   ]
 }
