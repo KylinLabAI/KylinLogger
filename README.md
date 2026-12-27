@@ -105,7 +105,7 @@ Environment-driven, all keys optional:
 
 KylinMask dependency (consumed as a published binary, never source):
 populate it with `python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>`
-(`kylinmask@v0.1.0-rc4` is declared in `kylinartifacts.json` and pinned by
+(`kylinmask@v0.1.6` is declared in `kylinartifacts.json` and pinned by
 `kylinartifacts.lock`; `deps` is `kyart install --frozen`, which installs the locked
 package into the gitignored `vendor/kylinmask/` cache). `scripts/build.py` stages the
 native module and `logger-v1.json` into the app-owned bundle recorded in

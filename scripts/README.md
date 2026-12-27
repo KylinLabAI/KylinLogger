@@ -317,7 +317,7 @@ app-owned bundle recorded in `configs/module-contract.json`; it is never built f
 consumer flow, **not** by cloning the KylinArtifacts git repo or hand-copying a binary:
 
 ```bash
-# kylinmask@v0.1.0-rc4 is declared in kylinartifacts.json (committed) and pinned by
+# kylinmask@v0.1.6 is declared in kylinartifacts.json (committed) and pinned by
 # kylinartifacts.lock; `deps` restores it into vendor/kylinmask/ via `kyart`.
 python scripts/build.py deps --kylinartifacts-dir <KylinArtifacts checkout>
 ```
