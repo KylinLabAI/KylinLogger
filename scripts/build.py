@@ -47,6 +47,7 @@ from with_git_env import (  # noqa: E402 — TODO-027 scoped non-interactive boo
     _slot_anchor,
     _slot_present,
     dependency_action,
+    kyart_store_root,
     non_interactive_git_env,
     redact_process_output,
 )
@@ -1333,7 +1334,7 @@ def _stage_module_bundle(root, platform_slug, core_lib=None, strict=False):
             fail(message)
         log("  !! " + message + " — redaction stays FAIL-CLOSED (values '***')")
     elif not staged.get("profile"):
-        expected_profile = mc.VENDOR_MASK / "configs" / "profiles" / "logger-v1.json"
+        expected_profile = mc.PROFILE_PATH
         message = mc.missing_module_message("kylinmask-profile", expected_profile)
         if strict:
             fail(message + " (the native module without its profile can never enable redaction)")
@@ -1719,14 +1720,74 @@ def root_readiness_kwargs():
     }
 
 
+def _target_slot_missing(target_platform):
+    """`(manifest, store_entry, mask_name)` when a cross target needs a KylinMask slot.
+
+    Pure local check (no KyArt/Git resolution) so a ready tree still skips before
+    tooling. Returns None when the target needs no slot or the bytes are present.
+    """
+    if not target_platform or target_platform == "auto" or target_platform not in PLATFORM_SLUGS:
+        return None
+    # Only declared native slices have published KylinMask assets. In particular
+    # ios-sim-* are build-stage-only (delivered inside ios-arm64) and must stay
+    # fail-closed rather than trigger an impossible `kyart pull`.
+    if target_platform not in mc.module_by_id("kylinmask")["platform_slices"]:
+        return None
+    mask_name = mc.native_file_name("kylinmask", target_platform)
+    if not mask_name:
+        return None
+    declared = {d.get("product"): d for d in _declared_dependencies()
+                if isinstance(d, dict)}
+    mask = declared.get("kylinmask")
+    if not mask or not mask.get("version"):
+        return None
+    try:
+        lock = json.loads((REPO_ROOT / LOCK_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = next((d for d in lock.get("dependencies", [])
+                  if d.get("product") == "kylinmask" and d.get("store_entry")), None)
+    if not entry:
+        return None
+    store_entry = Path(entry["store_entry"])
+    if not store_entry.is_absolute():
+        store_entry = kyart_store_root() / store_entry
+    native = store_entry / "lib" / target_platform / mask_name
+    if native.is_file() and native.stat().st_size > 0:
+        return None
+    return mask, store_entry, mask_name
+
+
+def _ensure_target_module_slot(cli, target_platform):
+    """Materialize the KylinMask native slot for a cross-build target.
+
+    `kyart install --frozen` restores only the HOST slot ("auto" policy): on the
+    Intel macOS agent that is `darwin-x64`, while `build --platform darwin-arm64`
+    cross-builds and needs `lib/darwin-arm64/libkylinmask.dylib`. A store entry
+    is the UNION of slots explicitly pulled, so a cross target requires its own
+    `kyart pull` (sha-verified against the published release, idempotent). The
+    `logger-v1` profile is KylinLogger-owned and needs no slot.
+    """
+    missing = _target_slot_missing(target_platform)
+    if missing is None:
+        return
+    mask, _, _ = missing
+    log("==> target %s needs kylinmask slot %s (host-only kyart install does not pull it)"
+        % (target_platform, target_platform))
+    run([sys.executable, str(cli), "pull", "--product", "kylinmask",
+         "--version", mask["version"], "--platform", target_platform], cwd=REPO_ROOT)
+
+
 def restore_declared_dependencies(force_install=False, skip_install=False, strict=False,
-                                 explicit_dir=None):
+                                 explicit_dir=None, target_platform=None):
     """Apply the lock-verified ready-skip/restore decision before KyArt or Git.
 
     A proven-ready tree is skipped before the artifact CLI is resolved, so a
     repeated build/test/deps/bootstrap never refreshes KyArt tooling (and can
     never reach a GUI credential helper). `--force-install` overrides readiness,
     `--skip-install` is a hard no-restore override, and using both fails closed.
+    `target_platform` (when given by build/test) additionally materializes the
+    cross-target KylinMask slot needed by `_stage_module_bundle --strict`.
     """
     try:
         action, reason = dependency_action(force_install, skip_install,
@@ -1740,13 +1801,23 @@ def restore_declared_dependencies(force_install=False, skip_install=False, stric
         else:
             log("==> deps already satisfy %s; skip kyart install (%s)"
                 % (LOCK_LABEL, reason))
+        # Preserve the ready-skip and --skip-install guarantees: resolve KyArt
+        # only on a readiness skip when a cross target's native slot is absent.
+        if skip_install or DRY_RUN or _target_slot_missing(target_platform) is None:
+            return 0
+        _, cli = kyart_cli(explicit_dir)
+        if cli is None:
+            fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
+                 "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
+                 "package-manager install; it ships inside the checkout.")
+        _ensure_target_module_slot(cli, target_platform)
         return 0
     if DRY_RUN:
         log("  [dry-run] would restore %s with kyart install --frozen (%s)"
             % (LOCK_LABEL, reason))
         return 0
     log("==> restoring from %s with kyart install --frozen (%s)" % (LOCK_LABEL, reason))
-    store_dir, cli = kyart_cli(explicit_dir)
+    _, cli = kyart_cli(explicit_dir)
     if cli is None:
         fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
              "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
@@ -1754,7 +1825,11 @@ def restore_declared_dependencies(force_install=False, skip_install=False, stric
     cmd = [sys.executable, str(cli), "install", "--frozen"]
     if strict:
         cmd.append("--strict")
-    return run(cmd, cwd=REPO_ROOT)
+    code = run(cmd, cwd=REPO_ROOT)
+    if code != 0:
+        return code
+    _ensure_target_module_slot(cli, target_platform)
+    return 0
 
 
 def run_python_unit_gate():
@@ -1770,7 +1845,8 @@ def cmd_build(args):
     restore_declared_dependencies(
         getattr(args, "force_install", False),
         getattr(args, "skip_install", False),
-        getattr(args, "strict", False))
+        getattr(args, "strict", False),
+        target_platform=args.platform)
     langs = ordered_langs(select_langs(args.lang, args.strict))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     # ScriptContract §2.4 / §3.3: the version is resolved ONCE per invocation and
@@ -1806,7 +1882,8 @@ def cmd_test(args):
     restore_declared_dependencies(
         getattr(args, "force_install", False),
         getattr(args, "skip_install", False),
-        getattr(args, "strict", False))
+        getattr(args, "strict", False),
+        target_platform=args.platform)
     langs = ordered_langs(select_langs(args.lang, args.strict))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     root = ensure_layout(platform_slug, args.config)

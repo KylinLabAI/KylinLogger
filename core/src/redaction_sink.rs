@@ -161,7 +161,7 @@ mod native {
     }
 
     /// Candidate logger-v1 profile locations, in priority order. The deny-list
-    /// lives in the KylinMask package, never here.
+    /// lives in KylinLogger's own consumer profile, never in this sink.
     pub(super) fn profile_candidates() -> Vec<PathBuf> {
         let mut out = Vec::new();
         for root in bundle_roots() {

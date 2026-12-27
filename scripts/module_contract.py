@@ -15,6 +15,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTRACT_PATH = REPO_ROOT / "configs" / "module-contract.json"
 VENDOR_MASK = REPO_ROOT / "vendor" / "kylinmask"
+# The `logger-v1` profile is KylinLogger's own consumer configuration — the
+# KylinMask package ships only the engine binary and the profile schema.
+PROFILE_PATH = REPO_ROOT / "configs" / "profiles" / "logger-v1.json"
 REQUIRED_FIELDS = (
     "module_id",
     "origin",
@@ -150,7 +153,7 @@ def stage_modules(root: Path, slug: str, core_lib: Path | None = None,
         "sha256": sha256_file(target),
         "expected": target,
     }
-    profile = VENDOR_MASK / "configs" / "profiles" / "logger-v1.json"
+    profile = PROFILE_PATH
     if profile.is_file():
         # Bundle root copy (dev/build tree) AND module-directory copy: the
         # published slice nests modules at lib/<os>/<arch>/, so the core must
