@@ -38,6 +38,12 @@ class ModuleContractTests(unittest.TestCase):
         for forbidden in FORBIDDEN_DIRS:
             self.assertNotIn(forbidden, text)
 
+    def test_ios_mask_contract_matches_the_published_static_slice(self):
+        # KylinMask publishes ios-arm64 as a static archive (+ XCFramework);
+        # iOS has no dlopenable libkylinmask.dylib, so strict staging must
+        # look for libkylinmask.a (the same naming as the iOS core slice).
+        self.assertEqual(mc.native_file_name("kylinmask", "ios-arm64"), "libkylinmask.a")
+
     def test_stage_modules_copies_mask_and_profiles(self):
         with tempfile.TemporaryDirectory(prefix="kylinlogger-module-test-") as temp:
             temp_root = Path(temp)

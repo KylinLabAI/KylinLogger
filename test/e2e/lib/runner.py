@@ -63,7 +63,7 @@ MASK_NAMES = {
     "linux": ["libkylinmask.so"],
     "android": ["libkylinmask.so"],
     "ohos": ["libkylinmask.so"],
-    "ios": ["libkylinmask.dylib"],
+    "ios": ["libkylinmask.a"],
 }
 
 
