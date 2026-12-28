@@ -48,7 +48,7 @@
         "linux": "libkylinmask.so",
         "android": "libkylinmask.so",
         "windows": "kylinmask.dll",
-        "ios": "libkylinmask.dylib"
+        "ios": "libkylinmask.a"
       },
       "dev_materialization_path": "vendor/kylinmask/lib/<platform>/<native-file> (kyart install --frozen + kyart pull for cross-build targets)",
       "profile_source": "configs/profiles/logger-v1.json (KylinLogger-owned consumer profile; KylinMask ships only the engine binary)",
