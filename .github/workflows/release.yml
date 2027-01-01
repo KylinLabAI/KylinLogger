@@ -1,3 +1,4 @@
+# skill-contract: app-ci-workflow-creator/1
 # release.yml — OFFICIAL RELEASE ENV — KylinLogger SDK
 #
 # Trigger: manual dispatch ONLY with a v* tag (pre-releases vX.Y.Z-rcN run ci.yml).

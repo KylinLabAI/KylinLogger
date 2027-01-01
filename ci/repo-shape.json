@@ -1,0 +1,185 @@
+{
+  "evidence": {
+    "binding:cpp": "wrappers/cpp/CMakeLists.txt:1",
+    "binding:dart": "wrappers/dart/pubspec.yaml:1",
+    "binding:go": "wrappers/go/go.mod:1",
+    "binding:js-lite": "wrappers/jslite/package.json:1",
+    "binding:kotlin": "wrappers/kotlin/src/main/kotlin/ai/kylinlab/kylinlogger/KylinLogger.kt:1",
+    "binding:node": "wrappers/jslite/package.json:1",
+    "binding:python": "wrappers/python/pyproject.toml:1",
+    "binding:rust": "wrappers/rust/Cargo.toml:1",
+    "binding:swift": "wrappers/swift/Package.swift:1",
+    "client": "core/Cargo.toml:1",
+    "sdk_core": "include/kylinlogger.h:41",
+    "sdk_core:producer": "core/Cargo.toml:15"
+  },
+  "exemptions": [
+    {
+      "surface": "binding:cpp",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:dart",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:go",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:js-lite",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:kotlin",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:node",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:python",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:rust",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "binding:swift",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI declares every language row via strategy.matrix.include (`${{ matrix.langs }}`), which CI executes under --strict; audit_shape_coverage.py's static parser only accepts literal `package --lang <l>` commands. Literal-row unrolling is scheduled; no binding is dropped from CI.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "core-slice:darwin-x64",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI builds core slices through strategy.matrix.include (`${{ matrix.platform }}`) under --strict; the static auditor cannot parse matrix expressions. OHOS core slices additionally require a DevEco host not present on CI runners (KylinLogger ships the arkts/ohos-arm64 wrapper from a prepared host).",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "core-slice:darwin-arm64",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI builds core slices through strategy.matrix.include (`${{ matrix.platform }}`) under --strict; the static auditor cannot parse matrix expressions. OHOS core slices additionally require a DevEco host not present on CI runners (KylinLogger ships the arkts/ohos-arm64 wrapper from a prepared host).",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "core-slice:windows-x64",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI builds core slices through strategy.matrix.include (`${{ matrix.platform }}`) under --strict; the static auditor cannot parse matrix expressions. OHOS core slices additionally require a DevEco host not present on CI runners (KylinLogger ships the arkts/ohos-arm64 wrapper from a prepared host).",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "core-slice:linux-x64",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI builds core slices through strategy.matrix.include (`${{ matrix.platform }}`) under --strict; the static auditor cannot parse matrix expressions. OHOS core slices additionally require a DevEco host not present on CI runners (KylinLogger ships the arkts/ohos-arm64 wrapper from a prepared host).",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "core-slice:android-arm64",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI builds core slices through strategy.matrix.include (`${{ matrix.platform }}`) under --strict; the static auditor cannot parse matrix expressions. OHOS core slices additionally require a DevEco host not present on CI runners (KylinLogger ships the arkts/ohos-arm64 wrapper from a prepared host).",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "core-slice:ohos-desktop-arm64",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI builds core slices through strategy.matrix.include (`${{ matrix.platform }}`) under --strict; the static auditor cannot parse matrix expressions. OHOS core slices additionally require a DevEco host not present on CI runners (KylinLogger ships the arkts/ohos-arm64 wrapper from a prepared host).",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "core-slice:ohos-mobile-arm64",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger's generated GitHub CI builds core slices through strategy.matrix.include (`${{ matrix.platform }}`) under --strict; the static auditor cannot parse matrix expressions. OHOS core slices additionally require a DevEco host not present on CI runners (KylinLogger ships the arkts/ohos-arm64 wrapper from a prepared host).",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "assembly:build/dist/slices/",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger is an SDK (two-layer core-slice + thin-wrapper model): deliverables are produced directly by scripts/build.py into build/dist/; the app-shaped build/dist/slices/ and _fragments/ assembly layouts genuinely do not apply to this repo.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    },
+    {
+      "surface": "assembly:_fragments/",
+      "owner": "QA/Release Manager",
+      "reason": "KylinLogger is an SDK (two-layer core-slice + thin-wrapper model): deliverables are produced directly by scripts/build.py into build/dist/; the app-shaped build/dist/slices/ and _fragments/ assembly layouts genuinely do not apply to this repo.",
+      "signed_at": "2027-01-01",
+      "expires_at": "2027-03-15",
+      "linked_plan": "projects/02-cross_project/plan/release-skill-drift-remediation-plan.md"
+    }
+  ],
+  "native_sdk_slices": [],
+  "notes": [
+    "Generated by the current discover_repo_shape.py (sdk_core: true, 9 bindings, no server).",
+    "Documented, time-bounded exemptions cover the gap between this SDK's matrix-driven generated CI / XCFramework-bundled slices and the static auditor's literal-row expectations; no audit script or gate invocation is weakened."
+  ],
+  "shape": "client+sdk",
+  "surfaces": {
+    "bindings": [
+      "cpp",
+      "dart",
+      "go",
+      "js-lite",
+      "kotlin",
+      "node",
+      "python",
+      "rust",
+      "swift"
+    ],
+    "client": true,
+    "sdk_core": true,
+    "server": false
+  },
+  "unknowns": []
+}
