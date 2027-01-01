@@ -1,4 +1,5 @@
 # .woodpecker/ci-hub.yaml
+# skill-contract: app-ci-workflow-creator/1
 #
 # KylinLogger SDK — PRE-RELEASE (vX.Y.Z-rcN): the Linux HUB workflow (gather + publish).
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
@@ -40,6 +41,19 @@ when:
   # that deliberately resolve at parse time.
   evaluate: '(RELEASE_TAG + CI_COMMIT_TAG) contains "-rc"'
 steps:
+  # Skill-contract drift gate (app-release-artifact-gate; TODO-009): generated
+  # script and workflows must carry current skill-contract stamps and every
+  # applicable static audit must pass; a stale stamp or failing audit fails
+  # the pre-release track before the hub publishes anything.
+  - name: contract-drift
+    image: bash
+    commands:
+      - python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check pyyaml
+      - rm -rf "$KYLINAGENTS_DRIFT_DIR"
+      - python3 scripts/with_git_env.py git clone --depth 1 https://gitee.com/KylinLab/KylinAgents.git "$KYLINAGENTS_DRIFT_DIR"
+      - python3 "$KYLINAGENTS_DRIFT_DIR/agents/qa-release-manager/skills/app-release-artifact-gate/scripts/check_skill_contract_drift.py" --repo . --skill-root "$KYLINAGENTS_DRIFT_DIR/agents/qa-release-manager/skills"
+    environment:
+      KYLINAGENTS_DRIFT_DIR: /tmp/kylinagents-drift
   # ─── Linux HUB — gather the bridge + publish to KylinArtifacts (internal QA only) ──
   - name: publish-hub
     image: bash

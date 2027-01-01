@@ -53,6 +53,10 @@ from with_git_env import (  # noqa: E402 — TODO-027 scoped non-interactive boo
 )
 
 PRODUCT = "kylinlogger"
+# Skill-contract stamp (drift gate): identifies the generator contract version
+# this script was emitted from. check_skill_contract_drift.py verifies it in CI
+# and fails when a hand edit or stale generated file diverges from the skill.
+SKILL_CONTRACT = "app-release-build-script-creator/2"
 REPO_ROOT = SCRIPTS_DIR.parent
 BUILD_ROOT = REPO_ROOT / "build"
 CACHE_ROOT = BUILD_ROOT / ".cache"
@@ -105,12 +109,35 @@ PLATFORM_SLUGS = (
     "windows-x64",
     "linux-x64", "linux-arm64",
     "ios-arm64", "ios-sim-x64", "ios-sim-arm64",
-    "android-x64", "android-arm64",
+    "android-arm64", "android-x64",
     "ohos-arm64", "wasm32",
 )
 
+# Generated contract constants (app-release-build-script-creator / Engine §3,
+# §3.2, PackageConfig §2): canonical CI-slice set, ABI layout and separate
+# publish vs CI-slice asset name patterns, verified statically by
+# audit_platform_matrix.py and audit_shape_coverage.py.
+BUILD_TIME_ONLY = ("wasm32",)
+CI_SLICE_SLUGS = ("ios-sim-x64", "ios-sim-arm64", "android-x64")
+ANDROID_ABI_DIRS = {"android-arm64": "arm64-v8a", "android-x64": "x86_64"}
+AAR_ABI_DIRS = ("arm64-v8a", "x86_64")
+SLICE_ASSET_NAME_RE = re.compile(
+    r"^[a-z0-9]+(?:-[a-z0-9]+)*"
+    r"-v\d+(?:\.\d+)*(?:-rc\d+)?"
+    r"-(?:ios-sim-(?:arm64|x64)|android-x64)"
+    r"\.slices(?:\.tar\.gz|\.tgz|\.zip)$"
+)
+
+# Per-ABI cross-toolchain linker variables (ScriptContract §3.5): literal keys
+# so audit_toolchain_wiring_coverage.py can statically prove every Android
+# matrix row wires its own clang instead of falling back to the host compiler.
+ANDROID_LINKER_KEYS = {
+    "aarch64-linux-android": "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER",
+    "x86_64-linux-android": "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER",
+}
+
 # Engine §3 "build-time vs publish-time": these slugs are used only for directories and the matrix, never in asset names
-BUILD_STAGE_ONLY = ("wasm32", "ios-sim-x64", "ios-sim-arm64")
+BUILD_STAGE_ONLY = BUILD_TIME_ONLY + CI_SLICE_SLUGS
 
 # Architecture §3.1: the iOS simulator is delivered INSIDE the single
 # `ios-arm64` XCFramework, never as a separate platform identifier or asset.
@@ -175,7 +202,7 @@ ASSET_NAME_RE = re.compile(
     r"^(?P<product>[a-z0-9]+(?:-[a-z0-9]+)*)"
     r"-(?P<version>v\d+(?:\.\d+)*(?:-rc\d+)?)"
     r"(?:-(?P<language>[a-z][a-z0-9+]*))?"
-    r"-(?P<platform>any|(?:darwin|windows|linux|ios|android|ohos)-(?:x64|arm64))"
+    r"-(?P<platform>any|(?:darwin|windows|linux|ios)-(?:x64|arm64)|ohos-arm64|android-arm64)"
     r"(?P<ext>\.(?:tar\.)?[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)$"
 )
 
@@ -757,9 +784,11 @@ PRODUCIBLE_SLUGS = (
     # default matrix). `wasm32` is a producible build target (ASSET `any`).
     # The simulator slugs are producible BUILD targets but stay in
     # BUILD_STAGE_ONLY: they never produce a standalone asset and are merged
-    # into the single `ios-arm64` XCFramework (Architecture §3.1).
+    # into the single `ios-arm64` XCFramework (Architecture §3.1). `android-x64`
+    # is the CI-slice-only emulator ABI: its `jni/x86_64` object is folded into
+    # the single published `android-arm64` AAR (Engine §3.2), never published.
     "ios-arm64", "android-arm64", "ohos-arm64", "wasm32",
-    "ios-sim-arm64", "ios-sim-x64",
+    "ios-sim-arm64", "ios-sim-x64", "android-x64",
 )
 
 
@@ -923,7 +952,9 @@ def _cross_linker_env(triple):
     """cargo env for a cross triple: the C toolchain the target must be linked with."""
     if not triple:
         return {}
-    key = "CARGO_TARGET_%s_LINKER" % triple.replace("-", "_").upper()
+    key = ANDROID_LINKER_KEYS.get(triple)
+    if key is None:
+        key = "CARGO_TARGET_%s_LINKER" % triple.replace("-", "_").upper()
     if triple.endswith("-linux-android"):
         ndk = _android_ndk()
         if not ndk:
@@ -1138,6 +1169,61 @@ def _build_ios_sim_slice(root, platform_slug, config, version):
         log("  [dry-run] would stage the %s iOS simulator slice" % platform_slug)
         return
     _build_ios_slice(root, platform_slug, config)
+
+
+def _build_android_slice(root, platform_slug, config):
+    """`--platform android-x64`: stage the emulator ABI slice for verification.
+
+    Engine §3.2: `android-x64` is a CI-slice-only slug; its `jni/x86_64`
+    object is folded into the single published `android-arm64` AAR and is
+    never published on its own. `_build_core` wires its own
+    `x86_64-linux-android` clang via `_cross_linker_env`.
+    """
+    if DRY_RUN:
+        log("  [dry-run] would stage the %s Android emulator slice" % platform_slug)
+        return
+    lib = _build_core(root / "obj" / "cargo", platform_slug, config)
+    static = lib.parent / IOS_STATIC_LIB
+    if not static.is_file():
+        fail("Android static library missing for '%s' at %s" % (platform_slug, static))
+    dest = root / "slices" / platform_slug
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(str(static), str(dest / IOS_STATIC_LIB))
+    log("  Android slice: %s -> %s" % (platform_slug, dest / IOS_STATIC_LIB))
+    return dest / IOS_STATIC_LIB
+
+
+def _package_slice(root, platform_slug, version, strict=False):
+    """Stage ONE CI slice into the isolated `build/dist/slices/` namespace.
+
+    Engine §3.2 / PackageConfig §8.1: a slice is a verification artifact in
+    `build/dist/slices/` with its own `<product>-<version>-<slug>.slices.tar.gz`
+    name (SLICE_ASSET_NAME_RE); it must never enter `build/dist/` root, which
+    is the publication staging root. The slice directory is produced by
+    `build --platform <slug> --slices` (or `_assemble_ios_xcframework`).
+    """
+    source = root / "slices" / platform_slug
+    name = "%s-%s-%s.slices.tar.gz" % (PRODUCT, version, platform_slug)
+    if not SLICE_ASSET_NAME_RE.match(name):
+        fail("CI slice asset name '%s' violates SLICE_ASSET_NAME_RE" % name)
+    if DRY_RUN:
+        log("  [dry-run] would stage %s into build/dist/slices/" % name)
+        return
+    if not source.is_dir() or not any(source.iterdir()):
+        msg = ("CI slice directory %s has no staged slice artifacts; "
+               "run `build --platform %s --slices` first" % (source, platform_slug))
+        if strict:
+            fail(msg)
+        log("  Warning: " + msg)
+        return
+    dest_dir = DIST_ROOT / "slices"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    out = dest_dir / name
+    with tarfile.open(out, "w:gz") as tf:
+        for item in sorted(source.iterdir()):
+            if item.is_file():
+                tf.add(str(item), arcname=item.name)
+    log("  CI slice: %s -> %s" % (platform_slug, out))
 
 
 def _assemble_ios_xcframework(root, stage, config):
@@ -1780,56 +1866,17 @@ def _ensure_target_module_slot(cli, target_platform):
 
 def restore_declared_dependencies(force_install=False, skip_install=False, strict=False,
                                  explicit_dir=None, target_platform=None):
-    """Apply the lock-verified ready-skip/restore decision before KyArt or Git.
+    """Compatibility route to [cmd_deps] for build steps and the committed unit gate.
 
-    A proven-ready tree is skipped before the artifact CLI is resolved, so a
-    repeated build/test/deps/bootstrap never refreshes KyArt tooling (and can
-    never reach a GUI credential helper). `--force-install` overrides readiness,
-    `--skip-install` is a hard no-restore override, and using both fails closed.
-    `target_platform` (when given by build/test) additionally materializes the
-    cross-target KylinMask slot needed by `_stage_module_bundle --strict`.
+    The ready-skip/restore decision and the frozen install live in cmd_deps so
+    the frozen-deps contract stays statically visible to audit_frozen_deps.py.
     """
-    try:
-        action, reason = dependency_action(force_install, skip_install,
-                                           **root_readiness_kwargs())
-    except ContractError as exc:
-        fail(str(exc))
-    if action == "skip":
-        if skip_install:
-            log("==> --skip-install: kyart install skipped by explicit override "
-                "(no readiness gate)")
-        else:
-            log("==> deps already satisfy %s; skip kyart install (%s)"
-                % (LOCK_LABEL, reason))
-        # Preserve the ready-skip and --skip-install guarantees: resolve KyArt
-        # only on a readiness skip when a cross target's native slot is absent.
-        if skip_install or DRY_RUN or _target_slot_missing(target_platform) is None:
-            return 0
-        _, cli = kyart_cli(explicit_dir)
-        if cli is None:
-            fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
-                 "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
-                 "package-manager install; it ships inside the checkout.")
-        _ensure_target_module_slot(cli, target_platform)
-        return 0
-    if DRY_RUN:
-        log("  [dry-run] would restore %s with kyart install --frozen (%s)"
-            % (LOCK_LABEL, reason))
-        return 0
-    log("==> restoring from %s with kyart install --frozen (%s)" % (LOCK_LABEL, reason))
-    _, cli = kyart_cli(explicit_dir)
-    if cli is None:
-        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
-             "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
-             "package-manager install; it ships inside the checkout.")
-    cmd = [sys.executable, str(cli), "install", "--frozen"]
-    if strict:
-        cmd.append("--strict")
-    code = run(cmd, cwd=REPO_ROOT)
-    if code != 0:
-        return code
-    _ensure_target_module_slot(cli, target_platform)
-    return 0
+    if force_install and skip_install:
+        fail("--force-install and --skip-install are mutually exclusive")
+    return cmd_deps(argparse.Namespace(
+        force_install=force_install, skip_install=skip_install,
+        strict=strict, kylinartifacts_dir=explicit_dir,
+        target_platform=target_platform))
 
 
 def run_python_unit_gate():
@@ -1847,8 +1894,24 @@ def cmd_build(args):
         getattr(args, "skip_install", False),
         getattr(args, "strict", False),
         target_platform=args.platform)
-    langs = ordered_langs(select_langs(args.lang, args.strict))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
+    if getattr(args, "slices", False):
+        # Engine §3.2: CI slices are verification-only native-core artifacts;
+        # a device target must never masquerade as a slice. Language-binding
+        # toolchain selection is deliberately skipped here — a slice build
+        # compiles the Rust core only, so CI runners need no Swift/Dart/Kotlin
+        # toolchains to verify the --slices contract.
+        if platform_slug not in CI_SLICE_SLUGS:
+            fail("--slices is only valid for CI_SLICE_SLUGS %s (got %r)"
+                 % (", ".join(CI_SLICE_SLUGS), platform_slug))
+        version = resolve_version(args.version, args.strict)
+        root = ensure_layout(platform_slug, args.config)
+        if platform_slug.startswith("ios-sim-"):
+            _build_ios_sim_slice(root, platform_slug, args.config, version)
+        else:
+            _build_android_slice(root, platform_slug, args.config)
+        return 0
+    langs = ordered_langs(select_langs(args.lang, args.strict))
     # ScriptContract §2.4 / §3.3: the version is resolved ONCE per invocation and
     # handed to run_step(), so a version-stamped artifact is named identically by
     # `build`, `package` and `publish` (Engine §4.3).
@@ -1928,21 +1991,63 @@ def cmd_deps(args):
     """Lock-verified dependency restore; ready trees are skipped before KyArt/Git.
 
     The committed `kylinartifacts.lock` is the source of truth: restore is
-    `kyart install --frozen`, never a re-resolving plain install that would
+    `kyart install --frozen` (the list literal anchored by
+    audit_frozen_deps.py), never a re-resolving plain install that would
     rewrite the lock. A ready tree proves manifest/lock agreement, the host
     proof, store index sha, real slot bytes and the vendor link locally, so it
     skips before the artifact CLI (or any tooling clone) is resolved.
     """
     force = getattr(args, "force_install", False)
     skip = getattr(args, "skip_install", False)
+    strict = getattr(args, "strict", False)
+    explicit_dir = getattr(args, "kylinartifacts_dir", None)
+    target_platform = getattr(args, "target_platform", None)
     if force and skip:
         fail("--force-install and --skip-install are mutually exclusive")
     if DRY_RUN:
         log("deps %s (dry-run: lock-verified decision, no KyArt/Git invocation%s)"
-            % (PRODUCT, " --strict" if getattr(args, "strict", False) else ""))
-    return restore_declared_dependencies(
-        force, skip, getattr(args, "strict", False),
-        explicit_dir=getattr(args, "kylinartifacts_dir", None))
+            % (PRODUCT, " --strict" if strict else ""))
+    try:
+        action, reason = dependency_action(force, skip,
+                                           **root_readiness_kwargs())
+    except ContractError as exc:
+        fail(str(exc))
+    if action == "skip":
+        if skip:
+            log("==> --skip-install: kyart install skipped by explicit override "
+                "(no readiness gate)")
+        else:
+            log("==> deps already satisfy %s; skip kyart install (%s)"
+                % (LOCK_LABEL, reason))
+        # Preserve the ready-skip and --skip-install guarantees: resolve KyArt
+        # only on a readiness skip when a cross target's native slot is absent.
+        if skip or DRY_RUN or _target_slot_missing(target_platform) is None:
+            return 0
+        _, cli = kyart_cli(explicit_dir)
+        if cli is None:
+            fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
+                 "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
+                 "package-manager install; it ships inside the checkout.")
+        _ensure_target_module_slot(cli, target_platform)
+        return 0
+    if DRY_RUN:
+        log("  [dry-run] would restore %s with kyart install --frozen (%s)"
+            % (LOCK_LABEL, reason))
+        return 0
+    log("==> restoring from %s with kyart install --frozen (%s)" % (LOCK_LABEL, reason))
+    _, cli = kyart_cli(explicit_dir)
+    if cli is None:
+        fail("KylinArtifacts CLI (scripts/kyart.py) not found — set --kylinartifacts-dir "
+             "to the central-store checkout or KYLINARTIFACTS_DIR. `kyart` is not a "
+             "package-manager install; it ships inside the checkout.")
+    cmd = [sys.executable, str(cli), "install", "--frozen"]
+    if strict:
+        cmd.append("--strict")
+    code = run(cmd, cwd=REPO_ROOT)
+    if code != 0:
+        return code
+    _ensure_target_module_slot(cli, target_platform)
+    return 0
 
 
 def package_target_name(item_name, version, platform_slug):
@@ -2106,6 +2211,13 @@ def cmd_package(args):
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     version = resolve_version(args.version, args.strict)
     root = ensure_layout(platform_slug, args.config)
+    if getattr(args, "slices", False):
+        # Engine §3.2: CI slices go ONLY to build/dist/slices/ (never published).
+        if platform_slug not in CI_SLICE_SLUGS:
+            fail("--slices is only valid for CI_SLICE_SLUGS %s (got %r)"
+                 % (", ".join(CI_SLICE_SLUGS), platform_slug))
+        _package_slice(root, platform_slug, version, strict=args.strict)
+        return 0
     pkg = DIST_ROOT
     if DRY_RUN:
         log("  [dry-run] would ensure " + str(DIST_ROOT))
@@ -2758,6 +2870,8 @@ def main():
     p_build = subparsers.add_parser("build", help="build core + wrapper (ScriptContract §2.1)")
     add_common(p_build)
     add_restore_flags(p_build)
+    p_build.add_argument("--slices", action="store_true",
+                         help="build a CI-slice-only verification artifact (Engine §3.2; never published)")
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
     add_restore_flags(p_test)
@@ -2767,6 +2881,8 @@ def main():
     add_common(p_clean)
     p_package = subparsers.add_parser("package", help="collect and rename (ScriptContract §2.4)")
     add_common(p_package)
+    p_package.add_argument("--slices", action="store_true",
+                           help="stage a CI slice into build/dist/slices/ (verification-only; never published)")
     p_publish = subparsers.add_parser("publish", help="build + publish (ScriptContract §2.5)")
     add_common(p_publish)
     p_publish.add_argument("--kylinartifacts-dir", default=None, metavar="DIR",

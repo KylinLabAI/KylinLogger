@@ -1,3 +1,4 @@
+# skill-contract: app-ci-workflow-creator/1
 # cleanup.yml — Auto Cleanup Artifacts & Caches
 #
 # Runs in the SOURCE repo (all CI/CD lives here by design):

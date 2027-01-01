@@ -1,3 +1,4 @@
+# skill-contract: app-ci-workflow-creator/1
 # ci.yml — INTERNAL TEST ENV — KylinLogger SDK
 #
 # Thin orchestration ONLY (Engine §4.1 / ScriptContract §6.1): every build / test /
@@ -74,6 +75,95 @@ jobs:
           GIT_CONFIG_VALUE_0: https://github.com/
         run: python3 scripts/with_git_env.py python3 "${RUNNER_TEMP}/KylinArtifacts/scripts/kyart.py" guard --dev --remote-check
 
+  # ------------------------------------------------------------------
+  # Skill-contract drift gate (app-release-artifact-gate; TODO-009): the
+  # generated script and workflows must carry current skill-contract stamps
+  # and every applicable static audit (including shape coverage) must pass;
+  # a stale stamp or failing audit fails the pre-release publication. Gate
+  # scripts are the current skill scripts cloned from KylinAgents outside the
+  # worktree via with_git_env.py.
+  # ------------------------------------------------------------------
+  contract-drift:
+    name: Skill-contract drift
+    needs: kyart-guard
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Provision skill audits (KylinAgents checkout outside the worktree)
+        shell: bash
+        env:
+          KYLIN_AGENTS_REPO: ${{ vars.KYLIN_AGENTS_REPO || 'KylinLab/KylinAgents' }}
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.GH_CI_PUBLIC_TOKEN }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+        run: |
+          python3 scripts/with_git_env.py git clone --depth 1 "https://gitee.com/${KYLIN_AGENTS_REPO}.git" "${{ runner.temp }}/KylinAgents"
+      - name: Shape coverage gate (fail-closed)
+        shell: bash
+        run: |
+          python3 "${{ runner.temp }}/KylinAgents/agents/qa-release-manager/skills/app-ci-workflow-creator/scripts/audit_shape_coverage.py" \
+            --shape ci/repo-shape.json \
+            --generated-dir .github/workflows \
+            --build-py scripts/build.py \
+            --repo . \
+            --require-ci-slices
+      - name: Verify skill-contract stamp and run mandatory audits
+        shell: bash
+        run: |
+          python3 "${{ runner.temp }}/KylinAgents/agents/qa-release-manager/skills/app-release-artifact-gate/scripts/check_skill_contract_drift.py" \
+            --repo "$GITHUB_WORKSPACE" \
+            --skill-root "${{ runner.temp }}/KylinAgents/agents/qa-release-manager/skills"
+  # ------------------------------------------------------------------
+  # CI-slice CLI contract coverage (TODO-009): side-effect-free --dry-run
+  # invocations of the real `build --slices` / `package --slices` flags on
+  # their valid host families (iOS simulator slices need macOS/Xcode;
+  # android-x64 uses the wired x86_64-linux-android clang). No duplicate
+  # builds, no publish assets — the matrix-driven release pipeline above
+  # still produces the single ios-arm64 XCFramework / android-arm64 AAR.
+  # ------------------------------------------------------------------
+  ci-slice-contract-macos:
+    name: CI-slice CLI contract (iOS simulator)
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Verify ios-sim-arm64 slice flags (dry-run)
+        shell: bash
+        run: |
+          python3 scripts/build.py build --platform ios-sim-arm64 --slices --allow-cross --strict --dry-run
+          python3 scripts/build.py package --platform ios-sim-arm64 --slices --allow-cross --strict --dry-run
+      - name: Verify ios-sim-x64 slice flags (dry-run)
+        shell: bash
+        run: |
+          python3 scripts/build.py build --platform ios-sim-x64 --slices --allow-cross --strict --dry-run
+          python3 scripts/build.py package --platform ios-sim-x64 --slices --allow-cross --strict --dry-run
+  ci-slice-contract-linux:
+    name: CI-slice CLI contract (Android emulator)
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Verify android-x64 slice flags (dry-run)
+        shell: bash
+        run: |
+          python3 scripts/build.py build --platform android-x64 --slices --allow-cross --strict --dry-run
+          python3 scripts/build.py package --platform android-x64 --slices --allow-cross --strict --dry-run
   # ------------------------------------------------------------------
   # Quality gate — core unit tests + every binding's smoke against the REAL core
   # binary, on the 3-platform matrix. Static checks + unit + integration are all
@@ -505,7 +595,7 @@ jobs:
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
-    needs: build-test-package
+    needs: [build-test-package, contract-drift]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
