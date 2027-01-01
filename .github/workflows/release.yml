@@ -99,6 +99,46 @@ jobs:
   # by linux-x64, the macOS-only `swift` binding by darwin-arm64): they are
   # platform-independent, and having two rows build one would emit the same
   # filename and overwrite it in build/dist/ (Rule 15).
+  # CI-slice CLI contract coverage (TODO-009): side-effect-free --dry-run
+  # invocations of the real `build --slices` / `package --slices` flags on
+  # their valid host families; no duplicate builds or publish assets.
+  ci-slice-contract-macos:
+    name: CI-slice CLI contract (iOS simulator)
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Verify ios-sim-arm64 slice flags (dry-run)
+        shell: bash
+        run: |
+          python3 scripts/build.py build --platform ios-sim-arm64 --slices --allow-cross --strict --dry-run
+          python3 scripts/build.py package --platform ios-sim-arm64 --slices --allow-cross --strict --dry-run
+      - name: Verify ios-sim-x64 slice flags (dry-run)
+        shell: bash
+        run: |
+          python3 scripts/build.py build --platform ios-sim-x64 --slices --allow-cross --strict --dry-run
+          python3 scripts/build.py package --platform ios-sim-x64 --slices --allow-cross --strict --dry-run
+  ci-slice-contract-linux:
+    name: CI-slice CLI contract (Android emulator)
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Verify android-x64 slice flags (dry-run)
+        shell: bash
+        run: |
+          python3 scripts/build.py build --platform android-x64 --slices --allow-cross --strict --dry-run
+          python3 scripts/build.py package --platform android-x64 --slices --allow-cross --strict --dry-run
   build-libs:
     name: Build (${{ matrix.platform }})
     # Closes the dispatch hole: the job-level guards exclude -rc, this asserts it.

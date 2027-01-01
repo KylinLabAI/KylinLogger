@@ -784,9 +784,11 @@ PRODUCIBLE_SLUGS = (
     # default matrix). `wasm32` is a producible build target (ASSET `any`).
     # The simulator slugs are producible BUILD targets but stay in
     # BUILD_STAGE_ONLY: they never produce a standalone asset and are merged
-    # into the single `ios-arm64` XCFramework (Architecture §3.1).
+    # into the single `ios-arm64` XCFramework (Architecture §3.1). `android-x64`
+    # is the CI-slice-only emulator ABI: its `jni/x86_64` object is folded into
+    # the single published `android-arm64` AAR (Engine §3.2), never published.
     "ios-arm64", "android-arm64", "ohos-arm64", "wasm32",
-    "ios-sim-arm64", "ios-sim-x64",
+    "ios-sim-arm64", "ios-sim-x64", "android-x64",
 )
 
 
@@ -1167,6 +1169,61 @@ def _build_ios_sim_slice(root, platform_slug, config, version):
         log("  [dry-run] would stage the %s iOS simulator slice" % platform_slug)
         return
     _build_ios_slice(root, platform_slug, config)
+
+
+def _build_android_slice(root, platform_slug, config):
+    """`--platform android-x64`: stage the emulator ABI slice for verification.
+
+    Engine §3.2: `android-x64` is a CI-slice-only slug; its `jni/x86_64`
+    object is folded into the single published `android-arm64` AAR and is
+    never published on its own. `_build_core` wires its own
+    `x86_64-linux-android` clang via `_cross_linker_env`.
+    """
+    if DRY_RUN:
+        log("  [dry-run] would stage the %s Android emulator slice" % platform_slug)
+        return
+    lib = _build_core(root / "obj" / "cargo", platform_slug, config)
+    static = lib.parent / IOS_STATIC_LIB
+    if not static.is_file():
+        fail("Android static library missing for '%s' at %s" % (platform_slug, static))
+    dest = root / "slices" / platform_slug
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(str(static), str(dest / IOS_STATIC_LIB))
+    log("  Android slice: %s -> %s" % (platform_slug, dest / IOS_STATIC_LIB))
+    return dest / IOS_STATIC_LIB
+
+
+def _package_slice(root, platform_slug, version, strict=False):
+    """Stage ONE CI slice into the isolated `build/dist/slices/` namespace.
+
+    Engine §3.2 / PackageConfig §8.1: a slice is a verification artifact in
+    `build/dist/slices/` with its own `<product>-<version>-<slug>.slices.tar.gz`
+    name (SLICE_ASSET_NAME_RE); it must never enter `build/dist/` root, which
+    is the publication staging root. The slice directory is produced by
+    `build --platform <slug> --slices` (or `_assemble_ios_xcframework`).
+    """
+    source = root / "slices" / platform_slug
+    name = "%s-%s-%s.slices.tar.gz" % (PRODUCT, version, platform_slug)
+    if not SLICE_ASSET_NAME_RE.match(name):
+        fail("CI slice asset name '%s' violates SLICE_ASSET_NAME_RE" % name)
+    if DRY_RUN:
+        log("  [dry-run] would stage %s into build/dist/slices/" % name)
+        return
+    if not source.is_dir() or not any(source.iterdir()):
+        msg = ("CI slice directory %s has no staged slice artifacts; "
+               "run `build --platform %s --slices` first" % (source, platform_slug))
+        if strict:
+            fail(msg)
+        log("  Warning: " + msg)
+        return
+    dest_dir = DIST_ROOT / "slices"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    out = dest_dir / name
+    with tarfile.open(out, "w:gz") as tf:
+        for item in sorted(source.iterdir()):
+            if item.is_file():
+                tf.add(str(item), arcname=item.name)
+    log("  CI slice: %s -> %s" % (platform_slug, out))
 
 
 def _assemble_ios_xcframework(root, stage, config):
@@ -1837,8 +1894,24 @@ def cmd_build(args):
         getattr(args, "skip_install", False),
         getattr(args, "strict", False),
         target_platform=args.platform)
-    langs = ordered_langs(select_langs(args.lang, args.strict))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
+    if getattr(args, "slices", False):
+        # Engine §3.2: CI slices are verification-only native-core artifacts;
+        # a device target must never masquerade as a slice. Language-binding
+        # toolchain selection is deliberately skipped here — a slice build
+        # compiles the Rust core only, so CI runners need no Swift/Dart/Kotlin
+        # toolchains to verify the --slices contract.
+        if platform_slug not in CI_SLICE_SLUGS:
+            fail("--slices is only valid for CI_SLICE_SLUGS %s (got %r)"
+                 % (", ".join(CI_SLICE_SLUGS), platform_slug))
+        version = resolve_version(args.version, args.strict)
+        root = ensure_layout(platform_slug, args.config)
+        if platform_slug.startswith("ios-sim-"):
+            _build_ios_sim_slice(root, platform_slug, args.config, version)
+        else:
+            _build_android_slice(root, platform_slug, args.config)
+        return 0
+    langs = ordered_langs(select_langs(args.lang, args.strict))
     # ScriptContract §2.4 / §3.3: the version is resolved ONCE per invocation and
     # handed to run_step(), so a version-stamped artifact is named identically by
     # `build`, `package` and `publish` (Engine §4.3).
@@ -2138,6 +2211,13 @@ def cmd_package(args):
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     version = resolve_version(args.version, args.strict)
     root = ensure_layout(platform_slug, args.config)
+    if getattr(args, "slices", False):
+        # Engine §3.2: CI slices go ONLY to build/dist/slices/ (never published).
+        if platform_slug not in CI_SLICE_SLUGS:
+            fail("--slices is only valid for CI_SLICE_SLUGS %s (got %r)"
+                 % (", ".join(CI_SLICE_SLUGS), platform_slug))
+        _package_slice(root, platform_slug, version, strict=args.strict)
+        return 0
     pkg = DIST_ROOT
     if DRY_RUN:
         log("  [dry-run] would ensure " + str(DIST_ROOT))
@@ -2790,6 +2870,8 @@ def main():
     p_build = subparsers.add_parser("build", help="build core + wrapper (ScriptContract §2.1)")
     add_common(p_build)
     add_restore_flags(p_build)
+    p_build.add_argument("--slices", action="store_true",
+                         help="build a CI-slice-only verification artifact (Engine §3.2; never published)")
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
     add_restore_flags(p_test)
@@ -2799,6 +2881,8 @@ def main():
     add_common(p_clean)
     p_package = subparsers.add_parser("package", help="collect and rename (ScriptContract §2.4)")
     add_common(p_package)
+    p_package.add_argument("--slices", action="store_true",
+                           help="stage a CI slice into build/dist/slices/ (verification-only; never published)")
     p_publish = subparsers.add_parser("publish", help="build + publish (ScriptContract §2.5)")
     add_common(p_publish)
     p_publish.add_argument("--kylinartifacts-dir", default=None, metavar="DIR",
